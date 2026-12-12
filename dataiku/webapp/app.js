@@ -5,7 +5,16 @@
 (function () {
   "use strict";
 
-  var backend = (typeof getWebAppBackendUrl === "function") ? getWebAppBackendUrl : function (p) { return p; };
+  // Resolve the backend URL helper lazily (at call time): depending on the DSS version it is the global
+  // getWebAppBackendUrl or dataiku.getWebAppBackendUrl, and it may be defined after this script is evaluated.
+  // Without it (local development) paths are used as they are.
+  function backendFn() {
+    try { if (typeof getWebAppBackendUrl === "function") return getWebAppBackendUrl; } catch (e) { /* not defined */ }
+    try { if (window.dataiku && typeof window.dataiku.getWebAppBackendUrl === "function") return window.dataiku.getWebAppBackendUrl.bind(window.dataiku); } catch (e) { /* ignore */ }
+    try { if (window.parent !== window && typeof window.parent.getWebAppBackendUrl === "function") return window.parent.getWebAppBackendUrl; } catch (e) { /* cross-origin */ }
+    return null;
+  }
+  function backend(path) { var f = backendFn(); return f ? f(path) : path; }
 
   // ---------------------------------------------------------------------------
   // tiny DOM helpers
@@ -62,7 +71,13 @@
     else if (body !== undefined) { opt.headers["Content-Type"] = "application/json"; opt.body = JSON.stringify(body); }
     return fetch(backend(path), opt).then(function (r) {
       var ct = r.headers.get("Content-Type") || "";
-      var p = ct.indexOf("json") >= 0 ? r.json() : r.text().then(function (t) { return { error: t.slice(0, 300) }; });
+      var p = ct.indexOf("json") >= 0 ? r.json() : r.text().then(function (t) {
+        if (/^\s*<(!doctype|html|head)/i.test(t)) {
+          return { error: "Received an HTML page instead of JSON from " + r.url + " (HTTP " + r.status + "). The request did not reach the webapp backend: " +
+            (backendFn() ? "start/restart the backend and check its Logs tab." : "getWebAppBackendUrl is not available in this page, so the relative URL went to the server root.") };
+        }
+        return { error: t.slice(0, 300) };
+      });
       return p.then(function (j) { if (!r.ok) throw new Error(j.error || ("HTTP " + r.status)); return j; });
     });
   }
@@ -1116,16 +1131,24 @@
   // ---------------------------------------------------------------------------
   // boot
   // ---------------------------------------------------------------------------
+  // Inside Dataiku the URL helper must exist; give it up to 3 s to appear before the first call (not needed locally).
+  function waitForBackendHelper() {
+    var local = /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
+    return new Promise(function (resolve) {
+      var t0 = Date.now();
+      (function check() { if (local || backendFn() || Date.now() - t0 > 3000) resolve(); else setTimeout(check, 100); })();
+    });
+  }
   function boot() {
     $("mainnav").addEventListener("click", function (e) { var v = e.target.getAttribute && e.target.getAttribute("data-view"); if (v) setView(v); });
     $("evidence-close").onclick = closePanel;
     $("modal-close").onclick = closeModal; $("modal-cancel").onclick = closeModal; $("modal-ok").onclick = modalSubmit;
     document.addEventListener("keydown", function (e) { if (e.key === "Escape") { closeModal(); closePanel(); } });
-    Promise.all([api("GET", "/api/me"), api("GET", "/api/meta")]).then(function (r) {
+    waitForBackendHelper().then(function () { return Promise.all([api("GET", "/api/me"), api("GET", "/api/meta")]); }).then(function (r) {
       S.me = r[0]; S.meta = r[1];
       $("user-badge").textContent = S.me.user + (S.me.admin ? " · admin" : "");
       render();
-    }).catch(function (e) { clear($("view")).appendChild(h("div", { class: "card error", text: "Backend not reachable: " + e.message + " (start the webapp backend)." })); });
+    }).catch(function (e) { clear($("view")).appendChild(h("div", { class: "card error", text: "Backend not reachable: " + e.message + " [tried " + backend("/api/me") + "]" })); });
   }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot); else boot();
 })();
