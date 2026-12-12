@@ -106,6 +106,13 @@ def environment():
     return jsonify(environment_report())
 
 
+@app.route("/api/llm/test")
+def llm_test():
+    """One tiny model call + the LLM ids visible to this project (no document data involved)."""
+    from cisd import llm
+    return jsonify(llm.diagnose())
+
+
 @app.route("/api/meta")
 def meta():
     return jsonify({

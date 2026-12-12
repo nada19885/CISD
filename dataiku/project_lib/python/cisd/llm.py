@@ -42,8 +42,50 @@ def _dataiku_complete(system_prompt, user_prompt):
     completion.with_message(user_prompt, role="user")
     resp = completion.execute()
     if not resp.success:
-        raise RuntimeError("LLM Mesh returned an unsuccessful response")
+        raise RuntimeError("LLM Mesh returned an unsuccessful response: " + describe_failure(resp))
     return resp.text
+
+
+def describe_failure(resp):
+    """Short, content-free reason for an unsuccessful LLM Mesh response (never includes prompts or answers)."""
+    raw = getattr(resp, "_raw", None)
+    if isinstance(raw, dict):
+        for k in ("errorMessage", "error", "message", "errorType"):
+            if raw.get(k):
+                return str(raw[k]).replace("\n", " ")[:400]
+        return "no error message in the response (fields: " + ", ".join(sorted(map(str, raw.keys()))[:12]) + ")"
+    return "no error detail available"
+
+
+def diagnose():
+    """Connection test for the Administration page: one tiny call + the LLM ids this project can see."""
+    out = {"llm_id": SETTINGS["llm_id"], "ok": False, "detail": None, "available": [], "user_note": None}
+    if _BACKEND is not None:
+        out.update(ok=True, detail="mock backend (local development)")
+        return out
+    try:
+        import dataiku
+        project = dataiku.api_client().get_default_project()
+        try:
+            for x in project.list_llms():
+                out["available"].append({"id": getattr(x, "id", None) or (x.get("id") if isinstance(x, dict) else str(x)),
+                                         "name": getattr(x, "friendly_name", None)})
+        except Exception as e:  # noqa: BLE001
+            out["user_note"] = "Could not list LLMs: " + str(e)[:200]
+        out["project"] = project.project_key
+    except Exception as e:  # noqa: BLE001
+        out["detail"] = "Dataiku API not available: " + str(e)[:300]
+        return out
+    try:
+        text = _dataiku_complete("You are a connectivity test.", "Reply with the single word OK.")
+        out.update(ok=True, detail="Model answered (" + str(len(text or "")) + " characters).")
+    except Exception as e:  # noqa: BLE001
+        out["detail"] = str(e)[:500]
+    ids = [x["id"] for x in out["available"]]
+    if ids and SETTINGS["llm_id"] not in ids:
+        out["user_note"] = ("The configured llm_id is NOT in the list of LLMs available to this project/user. "
+                            "Set SETTINGS['llm_id'] in config.py to one of the ids listed.")
+    return out
 
 
 def raw_complete(system_prompt, user_prompt):

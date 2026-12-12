@@ -1119,6 +1119,24 @@
     v.appendChild(h("h1", { text: "Administration" }));
     var tbox = h("div", { class: "card" }, h("h2", { text: "Approved Word templates" }), h("p", { class: "muted", text: "Loading…" }));
     v.appendChild(tbox);
+    var lbox = h("div", { class: "card" }, h("h2", { text: "LLM connection" }), h("p", { class: "muted", text: "Sends one tiny test prompt (no documents) to the configured model and lists the LLM ids this project can use." }));
+    var lout = h("div");
+    lbox.appendChild(h("button", { class: "btn", text: "Test LLM connection", onclick: function (e) {
+      var btn = e.target; btn.disabled = true; clear(lout).appendChild(h("p", { class: "muted", text: "Testing…" }));
+      api("GET", "/api/llm/test").then(function (r) {
+        clear(lout);
+        lout.appendChild(h("p", null, badge(r.ok ? "working" : "FAILED", r.ok ? "ok" : "bad"), " configured llm_id: ", h("span", { class: "mono", text: r.llm_id })));
+        if (r.detail) lout.appendChild(h("p", { class: r.ok ? "small" : "error", text: r.detail }));
+        if (r.user_note) lout.appendChild(h("div", { class: "stale", text: r.user_note }));
+        if ((r.available || []).length) {
+          var t = h("table", { class: "data" }, h("tr", null, h("th", { text: "Available LLM id" }), h("th", { text: "Name" })));
+          r.available.forEach(function (x) { t.appendChild(h("tr", null, h("td", { class: "mono", text: x.id }), h("td", { text: x.name || "" }))); });
+          lout.appendChild(t);
+        }
+      }).catch(function (err) { clear(lout).appendChild(h("p", { class: "error", text: err.message })); }).then(function () { btn.disabled = false; });
+    } }));
+    lbox.appendChild(lout);
+    v.appendChild(lbox);
     var ebox = h("div", { class: "card" }, h("h2", { text: "Code environment" }));
     v.appendChild(ebox);
     api("GET", "/api/environment").then(function (r) {
