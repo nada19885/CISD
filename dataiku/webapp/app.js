@@ -14,7 +14,48 @@
     try { if (window.parent !== window && typeof window.parent.getWebAppBackendUrl === "function") return window.parent.getWebAppBackendUrl; } catch (e) { /* cross-origin */ }
     return null;
   }
-  function backend(path) { var f = backendFn(); return f ? f(path) : path; }
+  var PREFIX = null;          // discovered backend prefix (e.g. "/web-apps-backends/PROJECT/ID"), "" locally
+  var PROBES = [];            // what was tried, shown if no backend answers
+  function validPrefix(x) { return typeof x === "string" && !/\$\{|%7B|%24|[{}]/i.test(x); }
+  function backend(path) {
+    if (PREFIX !== null) return PREFIX + path;
+    var f = backendFn();
+    if (f) { try { var u = f(path); if (validPrefix(u)) return u; } catch (e) { /* use plain path */ } }
+    return path;
+  }
+  function candidatePrefixes() {
+    var c = [], seen = {};
+    function add(x) { if (typeof x !== "string" || !validPrefix(x)) return; x = x.replace(/\/+$/, ""); if (!seen[x]) { seen[x] = 1; c.push(x); } }
+    var f = backendFn();
+    if (f) { try { add(String(f("/__probe__")).replace(/\/__probe__.*$/, "")); } catch (e) { /* ignore */ } }
+    var m = location.pathname.match(/^(.*?)\/(?:public-)?webapps\/([^\/]+)\/([^\/]+)/);
+    if (m) add(m[1] + "/web-apps-backends/" + m[2] + "/" + m[3]);
+    var m2 = location.pathname.match(/^(.*?\/web-apps-backends\/[^\/]+\/[^\/]+)/);
+    if (m2) add(m2[1]);
+    add(location.pathname.replace(/\/[^\/]*$/, ""));
+    add("");
+    return c;
+  }
+  // Probe each candidate with GET /api/me and keep the first that answers with JSON containing the user.
+  function discoverBackend() {
+    var list = candidatePrefixes(), i = 0;
+    function next() {
+      if (i >= list.length) {
+        var tried = PROBES.map(function (x) { return x.url + " -> " + x.result; }).join(" | ");
+        throw new Error("No backend answered. Page: " + location.href + ". Tried: " + tried);
+      }
+      var pre = list[i++], url = pre + "/api/me";
+      return fetch(url, { credentials: "same-origin" }).then(function (r) {
+        var ct = r.headers.get("Content-Type") || "";
+        if (r.ok && ct.indexOf("json") >= 0) return r.json().then(function (j) {
+          if (j && j.user !== undefined) { PREFIX = pre; return j; }
+          PROBES.push({ url: url, result: "JSON without user" }); return next();
+        });
+        PROBES.push({ url: url, result: "HTTP " + r.status + " " + (ct.split(";")[0] || "no content-type") }); return next();
+      }, function (e) { PROBES.push({ url: url, result: "network error " + e.message }); return next(); });
+    }
+    return Promise.resolve().then(next);
+  }
 
   // ---------------------------------------------------------------------------
   // tiny DOM helpers
@@ -1144,11 +1185,13 @@
     $("evidence-close").onclick = closePanel;
     $("modal-close").onclick = closeModal; $("modal-cancel").onclick = closeModal; $("modal-ok").onclick = modalSubmit;
     document.addEventListener("keydown", function (e) { if (e.key === "Escape") { closeModal(); closePanel(); } });
-    waitForBackendHelper().then(function () { return Promise.all([api("GET", "/api/me"), api("GET", "/api/meta")]); }).then(function (r) {
+    waitForBackendHelper().then(discoverBackend).then(function (me) {
+      return api("GET", "/api/meta").then(function (meta) { return [me, meta]; });
+    }).then(function (r) {
       S.me = r[0]; S.meta = r[1];
       $("user-badge").textContent = S.me.user + (S.me.admin ? " · admin" : "");
       render();
-    }).catch(function (e) { clear($("view")).appendChild(h("div", { class: "card error", text: "Backend not reachable: " + e.message + " [tried " + backend("/api/me") + "]" })); });
+    }).catch(function (e) { clear($("view")).appendChild(h("div", { class: "card error", text: "Backend not reachable: " + e.message })); });
   }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot); else boot();
 })();
