@@ -106,6 +106,22 @@ def environment():
     return jsonify(environment_report())
 
 
+@app.route("/api/modules")
+def modules():
+    """Self-check of the project library: imports every module and reports failures (detects stale/partial copies)."""
+    import importlib
+    names = ["config", "util", "storage", "llm", "compat", "ingest", "facts", "service", "edits", "pipelines", "docx_engine",
+             "tools", "isra.catalogue", "isra.answers", "isra.rules", "isra.risk", "isra.export", "pt.pipeline", "pt.export"]
+    out = {}
+    for n in names:
+        try:
+            importlib.import_module("cisd." + n)
+            out[n] = None
+        except Exception as e:  # noqa: BLE001
+            out[n] = f"{e.__class__.__name__}: {str(e)[:200]}"
+    return jsonify(out)
+
+
 @app.route("/api/llm/test")
 def llm_test():
     """One tiny model call + the LLM ids visible to this project (no document data involved)."""

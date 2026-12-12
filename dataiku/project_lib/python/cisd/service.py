@@ -430,9 +430,9 @@ def template_status():
 
 def upload_template(kind, data, actor):
     from .config import SETTINGS
-    from .compat import python_docx
+    from docx import Document
     try:
-        python_docx().Document(io.BytesIO(data))
+        Document(io.BytesIO(data))
     except Exception:
         raise ServiceError("Not a valid .docx file")
     path = SETTINGS["isra_template_path"] if kind == "isra" else SETTINGS["pt_template_path"]

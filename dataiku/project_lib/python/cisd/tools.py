@@ -44,8 +44,8 @@ def parse_doc_to_text(filename, data):
     """Extracts raw text from a PDF or DOCX file for LLM processing."""
     name = filename.lower()
     if name.endswith(".docx"):
-        from .compat import python_docx
-        doc = python_docx().Document(io.BytesIO(data))
+        from docx import Document
+        doc = Document(io.BytesIO(data))
         return "\n".join(p.text for p in doc.paragraphs if p.text.strip()).strip()
     if name.endswith(".pdf"):
         try:

@@ -1137,6 +1137,14 @@
     } }));
     lbox.appendChild(lout);
     v.appendChild(lbox);
+    var mbox = h("div", { class: "card" }, h("h2", { text: "Project library self-check" }));
+    v.appendChild(mbox);
+    api("GET", "/api/modules").then(function (r) {
+      var bad = Object.keys(r).filter(function (k) { return r[k]; });
+      mbox.appendChild(h("p", null, badge(bad.length ? bad.length + " module(s) failing" : "all " + Object.keys(r).length + " modules import", bad.length ? "bad" : "ok")));
+      bad.forEach(function (k) { mbox.appendChild(h("div", { class: "error small mono", text: "cisd." + k + " → " + r[k] })); });
+      if (bad.length) mbox.appendChild(h("p", { class: "muted", text: "Re-upload the files of the project library (Libraries → python/cisd) from the repository; a file is probably missing, outdated or truncated." }));
+    }).catch(function (e) { mbox.appendChild(h("p", { class: "error", text: e.message })); });
     var ebox = h("div", { class: "card" }, h("h2", { text: "Code environment" }));
     v.appendChild(ebox);
     api("GET", "/api/environment").then(function (r) {

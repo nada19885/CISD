@@ -233,8 +233,15 @@ def parse_csv(data, document_id):
 # ---------------------------------------------------------------------------
 def parse_pdf(data, document_id):
     blocks, assets, issues = [], [], []
-    from .compat import pymupdf
-    fitz = pymupdf()  # PyMuPDF imported as `pymupdf` (the env's `fitz` name is shadowed by another package)
+    fitz = None  # PyMuPDF is imported as `pymupdf` (some envs have an unrelated `fitz` package that shadows the old name)
+    for _name in ("pymupdf", "fitz"):
+        try:
+            _m = __import__(_name)
+            if callable(getattr(_m, "open", None)) and hasattr(_m, "Rect"):
+                fitz = _m
+                break
+        except Exception:  # noqa: BLE001
+            continue
     if fitz is None:
         try:
             import pdfplumber
@@ -317,8 +324,7 @@ def parse_pdf(data, document_id):
 # Word
 # ---------------------------------------------------------------------------
 def parse_docx(data, document_id):
-    from .compat import python_docx
-    Document = python_docx().Document
+    from docx import Document
     from docx.oxml.ns import qn
 
     try:

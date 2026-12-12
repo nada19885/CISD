@@ -11,13 +11,10 @@ import io
 import random
 import re
 
-from .compat import python_docx
-
-python_docx()  # fail fast with a clear message if the legacy 'docx' package shadows python-docx
-from docx import Document  # noqa: E402
-from docx.oxml.ns import qn  # noqa: E402
-from docx.shared import Inches  # noqa: E402
-from lxml import etree  # noqa: E402
+from docx import Document
+from docx.oxml.ns import qn
+from docx.shared import Inches
+from lxml import etree
 
 W14 = "http://schemas.microsoft.com/office/word/2010/wordml"
 C_NS = "http://schemas.openxmlformats.org/drawingml/2006/chart"
