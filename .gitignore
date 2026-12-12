@@ -1,0 +1,9 @@
+__pycache__/
+*.pyc
+.local_store/
+local_dev/samples/
+*.zip
+# bank documents are never committed (public repository)
+local_dev/TEMPLATE_*.docx
+*.docx
+!tests/**/*.docx

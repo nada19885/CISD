@@ -1,0 +1,166 @@
+# CISD Assessment Workbench (Dataiku)
+
+This is a Dataiku Standard Webapp (HTML/CSS/JS and a Python/Flask backend) that replaces the Streamlit
+"BSF Cybersecurity Portal". It produces three things:
+
+* **ISRA** – an Information Security Risk Assessment report, built from several questionnaires and other evidence.
+* **Grey Box PT** – a penetration testing report. Findings come **only** from the tester.
+* **CR Summarizer** and **BRD Gap Detector** – the same prompts and logic as the previous portal.
+
+## How the CISD comments are addressed
+
+| # | Comment | Implementation |
+|---|---------|----------------|
+| 1 | Report formatting differs from the approved format | The management-approved Word templates (`TEMPLATE_ISRA.docx`, `TEMPLATE_PT.docx`) are filled **in place**: tables, content controls (dropdowns, dates, checkboxes), headers, the severity chart, the table of contents, and the approved severity colours. Sample content in the templates is removed, and the export reports any sample text that remains. |
+| 2 | PT report invents findings from questionnaires | Only facts from documents with the role *testing results* or *tester notes*, or a manual tester entry, can become a finding **candidate**. A candidate becomes a finding only when the tester confirms it with a verification note. Tester ratings are kept as given; a missing rating is only *proposed*, and it reaches the report only through the tester's approval. Questionnaires never create findings. If there are no findings, the tester must state that the test is completed before the report can be exported. |
+| 3 | ISRA findings are wrong and ignore application criticality | Application criticality (Appendix 2 valuation, Crown Jewel rules) and control compliance are computed by **deterministic Python rules**, not by the LLM. The LLM only drafts risks for controls that the rules marked Non-Compliant (or routed for review), and it receives the criticality. Every finding needs analyst approval. Missing answers stay "unknown"; they are never treated as "No" or turned into findings. |
+| 4 | Only one Excel file can be uploaded | Any number of files can be uploaded per assessment (xlsx, xlsm, csv, pdf, docx, images), each with a role (business questionnaire, technical questionnaire, BRD, minutes, VA report…). Facts keep citations to the exact source block. |
+
+Images are stored and can be attached as screenshots or diagrams, but they are **not read** (there is no OCR yet). OCR can
+be added later in `cisd/ingest.py`: images are already kept as assets with `status = image_review_pending`.
+
+## Processing flow
+
+```
+upload (n files, roles) -> parse to cited blocks -> LLM1 facts -> LLM2 answers -> Python rules (valuation, controls)
+   -> LLM3 risks (only for gaps) -> analyst review (audit trail) -> gates -> frozen snapshot -> Word export
+PT: upload -> LLM1 facts -> candidates (tester sources only) -> tester confirm/reject -> LLM2 scope/tools/drafts
+   -> tester review & ratings -> gates -> Word export
+```
+
+The model is called only through the Dataiku **LLM Mesh** (`SETTINGS["llm_id"]`). Document text is passed to the
+model as untrusted evidence: every prompt says so, and every output is validated against the known fact and block ids.
+Model reasoning (`<think>`) is discarded. Request content is never logged.
+
+## Repository layout
+
+```
+dataiku/project_lib/python/cisd/   -> Dataiku project library  (Libraries > python/cisd)
+    config.py         settings, roles, rating scales, ruleset version
+    storage.py        managed-folder store (local folder when CISD_LOCAL_STORE is set)
+    llm.py            LLM Mesh adapter, JSON extraction, bounded retries
+    ingest.py         xlsx/csv/docx/pdf -> cited blocks; images -> assets (no OCR)
+    facts.py          LLM1 fact extraction + merge/conflicts
+    service.py        assessments, access control, documents, jobs, metadata, export
+    edits.py          analyst/tester edits (always with reason + audit)
+    pipelines.py      background stages
+    docx_engine.py    in-place Word template filling
+    tools.py          CR summarizer + BRD gap detector (original prompts)
+    isra/             catalogue, answers (LLM2), rules, risk (LLM3), export
+    pt/               pipeline (candidates, scope, drafting, aggregation), export
+dataiku/webapp/      body.html, style.css, app.js, backend.py  -> the four tabs of the webapp
+local_dev/           run_local.py (local server), mock_llm.py, make_samples.py, templates
+tests/               e2e_local.py and export tests
+```
+
+## Deploying in Dataiku DSS
+
+1. **Code environment**: use the existing **P311** env (Python 3.11). It already contains everything the
+   workbench needs, so nothing has to be installed:
+
+   | Library | Version in P311 | Used for |
+   |---|---|---|
+   | python-docx | 1.2.0 | Word templates (read/fill), DOCX parsing |
+   | openpyxl | 3.1.5 | Excel questionnaires (values, formulas, merged cells, validations) |
+   | lxml | 6.1.1 | Word XML (content controls, charts, TOC) |
+   | PyMuPDF | 1.26.0 (imported as `pymupdf`) | PDF text/tables, image detection |
+   | pdfplumber | 0.11.10 | PDF fallback, CR summarizer PDF text |
+   | pandas | 2.3.3 | CR/BRD tools spreadsheet text |
+   | pillow | 11.3.0 | image sizes for screenshots |
+   | Flask / Werkzeug | 3.1.3 / 3.1.8 | webapp backend |
+
+   **Package conflicts in P311 (already handled in `cisd/compat.py`):**
+   * `fitz==0.0.1.dev2` is an unrelated package (it is what pulls in nipype, nibabel and pyxnat). It overwrites
+     PyMuPDF's legacy `fitz` module, so `import fitz` can fail or return the wrong library. The workbench imports
+     PyMuPDF as **`pymupdf`** and never depends on `fitz`. If you can, remove `fitz` from the env.
+   * `docx==0.2.4` is a legacy library that installs a `docx.py` module next to python-docx. python-docx still wins
+     on import; the workbench verifies this at start-up and fails with a clear message if it ever does not.
+   * Check with `python tests/test_env_compat.py` (run from a notebook or the code env), or open
+     *Administration → Code environment* in the webapp.
+   * `docling` and `rapidocr` are also in P311; they are the natural candidates when OCR is added later.
+2. **Project library**: in *Libraries*, create the folder `python/cisd` and copy in the content of
+   `dataiku/project_lib/python/cisd`, keeping the `isra/` and `pt/` subfolders and their `__init__.py` files.
+3. **Managed folder**: create a managed folder named **`cisd_workbench`** on bank-approved storage. If you use
+   another name or id, update `SETTINGS["managed_folder"]`. Upload the approved templates to
+   `templates/TEMPLATE_ISRA.docx` and `templates/TEMPLATE_PT.docx`. Administrators can also upload them later from
+   the *Administration* page; each upload is checked and written to `templates/audit.jsonl`.
+4. **LLM**: set `SETTINGS["llm_id"]` in `config.py` to the bank-authorised LLM Mesh model. The id is shown in
+   *LLM Mesh* and through `project.list_llms()`. The default is the id used by the previous portal.
+5. **Administrators**: put the Dataiku logins allowed to replace templates and approve catalogue entries in
+   `service.ADMIN_USERS`.
+6. **Webapp**: create a *Standard webapp* (with a Python backend) and paste:
+   * `body.html` → **HTML** tab, `style.css` → **CSS** tab, `app.js` → **JS** tab
+   * `backend.py` → **Python** tab, using the code environment from step 1.
+   In the webapp settings, **do not** enable "require authentication" bypass. The backend identifies users with
+   `get_auth_info_from_browser_headers`, so it needs authenticated access.
+7. Start the backend and open the webapp.
+
+### Access and data handling
+
+* Each assessment has an owner and a list of members. No one else can open it or its documents; the backend
+  enforces this on every route.
+* Originals, extracted blocks, state, the audit log (`audit.jsonl`), frozen snapshots and exports are kept under
+  `assessments/<id>/` in the managed folder. Data is sent only to the configured LLM Mesh model.
+* Exports: a **DRAFT** can be produced at any time and carries a banner plus "Pending review" markers. A **REVIEWED**
+  export requires every blocking gate to be cleared, for example: findings approved, criticality final,
+  conflicts resolved, QA checklist complete (ISRA), and ratings, tools and scope confirmed (PT).
+
+## Running locally (development only)
+
+The approved BSF Word templates are **not stored in this repository** (it is public and they are internal
+documents). Copy them to `local_dev/TEMPLATE_ISRA.docx` and `local_dev/TEMPLATE_PT.docx` before running the local
+server or the export tests; `.gitignore` keeps them out of git.
+
+This uses the deterministic mock LLM and **hypothetical** sample documents. Do not use real bank documents locally.
+
+```bash
+pip install "Flask==3.1.3" "openpyxl==3.1.5" "python-docx==1.2.0" "lxml==6.1.1" "pandas==2.3.3" "pdfplumber==0.11.10" "PyMuPDF==1.26.0" "pillow==11.3.0"
+```
+
+```bash
+python local_dev/make_samples.py
+```
+
+```bash
+python local_dev/run_local.py --port 8100
+```
+
+Open http://127.0.0.1:8100. To test access control as another user, send the `X-Local-User` header.
+
+Tests:
+
+```bash
+python tests/e2e_local.py
+```
+
+```bash
+CISD_LOCAL_STORE=/tmp/cisd_store python tests/test_pt_export_modes.py
+```
+
+`e2e_local.py` covers:
+
+* multi-file upload
+* the ISRA flow to a reviewed export
+* an unanswered questionnaire producing no findings
+* the PT separation between questionnaire and tester evidence (a vulnerability mentioned in a scope questionnaire
+  never becomes a candidate)
+* access control
+* the CR and BRD-gap jobs
+
+Set `CISD_EMPTY_QUESTIONNAIRE=<blank questionnaire.xlsx>` to also run the empty case on a real blank questionnaire.
+
+## Known template points (kept as approved; flagged at export)
+
+* **PT**: the Introduction refers to the methodology as "section 3", but the heading is numbered 7. The appendix
+  scale uses "Critical" where the tables use "Very High". The text is kept, and a warning is shown.
+* **ISRA**: the summary count table uses "Very High", while the chart and the detail dropdown use "Critical". The
+  detail table prints "Critical" for Very High (`config.DETAIL_SEVERITY_LABEL`).
+* Page numbers in the table of contents are refreshed when the document is opened in Word, which asks to update
+  fields. LibreOffice shows cell-level dropdown controls with extra placeholder text; Word shows them correctly.
+
+## Items for CISD to confirm
+
+* The impact/likelihood rubric (NIST SP 800-30 based) and the PT severity criteria in `config.py` are **provisional**.
+  They are marked as provisional in the prompts and need CISD sign-off.
+* The PT recommendation catalogue starts from a small seed. New entries are added only through *proposal* and
+  then administrator *approval*.

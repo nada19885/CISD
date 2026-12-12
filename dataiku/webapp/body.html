@@ -1,0 +1,43 @@
+<!-- CISD Assessment Workbench - Dataiku Standard Webapp: "HTML" tab (body content only) -->
+<div id="cisd-app">
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo" aria-hidden="true">&#9670;</span>
+      <div>
+        <div class="title">CISD Assessment Workbench</div>
+        <div class="subtitle">Corporate Information Security Division</div>
+      </div>
+    </div>
+    <nav class="mainnav" id="mainnav">
+      <button data-view="assessments" class="active">Assessments</button>
+      <button data-view="cr">CR Summarizer</button>
+      <button data-view="gap">BRD Gap Detector</button>
+      <button data-view="admin">Administration</button>
+    </nav>
+    <div class="user" id="user-badge"></div>
+  </header>
+
+  <main id="view"></main>
+
+  <aside id="evidence-panel" class="side-panel" aria-hidden="true">
+    <div class="side-head">
+      <strong id="evidence-title">Evidence</strong>
+      <button class="icon-btn" id="evidence-close" title="Close">&times;</button>
+    </div>
+    <div id="evidence-body" class="side-body"></div>
+  </aside>
+
+  <div id="modal" class="modal" aria-hidden="true">
+    <div class="modal-box" role="dialog" aria-modal="true">
+      <div class="modal-head"><strong id="modal-title"></strong><button class="icon-btn" id="modal-close">&times;</button></div>
+      <div id="modal-body" class="modal-body"></div>
+      <div class="modal-foot">
+        <span id="modal-error" class="error"></span>
+        <button class="btn" id="modal-cancel">Cancel</button>
+        <button class="btn primary" id="modal-ok">Save</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast"></div>
+</div>
