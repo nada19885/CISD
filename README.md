@@ -75,6 +75,7 @@ tests/               e2e_local.py and export tests
      PyMuPDF as **`pymupdf`** and never depends on `fitz`. If you can, remove `fitz` from the env.
    * `docx==0.2.4` is a legacy library that installs a `docx.py` module next to python-docx. python-docx still wins
      on import; the workbench verifies this at start-up and fails with a clear message if it ever does not.
+   * The full frozen list of the P311 env, a minimal list and a checker are in `env/` (see `env/README.md`).
    * Check with `python tests/test_env_compat.py` (run from a notebook or the code env), or open
      *Administration → Code environment* in the webapp.
    * `docling` and `rapidocr` are also in P311; they are the natural candidates when OCR is added later.

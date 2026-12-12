@@ -33,10 +33,11 @@ def _dataiku_complete(system_prompt, user_prompt):
     project = client.get_default_project()
     llm = project.get_llm(SETTINGS["llm_id"])
     completion = llm.new_completion()
-    try:
-        completion.settings["temperature"] = SETTINGS.get("llm_temperature", 0.0)
-    except Exception:
-        pass
+    if SETTINGS.get("llm_temperature") is not None:
+        try:
+            completion.settings["temperature"] = SETTINGS["llm_temperature"]
+        except Exception:  # noqa: BLE001 - some models do not expose the setting
+            pass
     completion.with_message(system_prompt, role="system")
     completion.with_message(user_prompt, role="user")
     resp = completion.execute()

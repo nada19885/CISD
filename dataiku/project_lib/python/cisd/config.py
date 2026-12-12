@@ -27,7 +27,8 @@ SETTINGS = {
     "pt_template_path": "templates/TEMPLATE_PT.docx",
     "max_upload_mb": 40,
     "llm_max_retries": 2,
-    "llm_temperature": 0.0,
+    # None = do not override (identical to the previous portal's query_dataiku_llm call). Set e.g. 0.0 to force it.
+    "llm_temperature": None,
     # Max characters of source text sent in one extraction call.
     "extraction_chunk_chars": 9000,
 }
