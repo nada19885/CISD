@@ -1160,7 +1160,7 @@
       clear(tbox).appendChild(h("h2", { text: "Approved Word templates" }));
       [["isra", "ISRA report template"], ["pt", "Grey Box PT report template"]].forEach(function (k) {
         var f = h("input", { type: "file", accept: ".docx" });
-        tbox.appendChild(h("div", { class: "row", style: "margin:6px 0" }, h("strong", { text: k[1] }), badge(s[k[0]] ? "installed" : "missing", s[k[0]] ? "ok" : "bad"),
+        tbox.appendChild(h("div", { class: "row", style: "margin:6px 0" }, h("strong", { text: k[1] }), badge(s[k[0]] ? "installed" : "missing", s[k[0]] ? "ok" : "bad"), h("span", { class: "muted small", text: s[k[0] + "_file"] || "" }),
           S.me.admin ? [f, h("button", { class: "btn small", text: "Replace", onclick: function () {
             if (!f.files[0]) return toast("Choose a .docx", true);
             var fd = new FormData(); fd.append("file", f.files[0]);

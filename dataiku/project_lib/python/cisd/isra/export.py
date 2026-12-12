@@ -8,7 +8,7 @@ from docx.oxml.ns import qn
 
 from .. import docx_engine as E
 from ..config import DETAIL_SEVERITY_LABEL, SETTINGS
-from ..storage import get_store
+from ..storage import find_template, get_store
 from ..util import similarity, to_yesno
 from .answers import eff, users
 from .catalogue import CONTROL_SECTIONS, CONTROLS, PROCESS_MATRIX_COLUMNS, QA_ITEMS, STAKEHOLDER_ROLES
@@ -95,7 +95,7 @@ class Ctx:
 def _template_bytes(path_key, local_override=None):
     if local_override:
         return open(local_override, "rb").read()
-    return get_store().read_bytes(SETTINGS[path_key])
+    return get_store().read_bytes(find_template("isra") or SETTINGS[path_key])
 
 
 def _table_with_header(doc, *needles):

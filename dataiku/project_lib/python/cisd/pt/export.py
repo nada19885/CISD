@@ -13,7 +13,7 @@ from docx.oxml.ns import qn
 
 from .. import docx_engine as E
 from ..config import OWASP_2021, PT_SEVERITIES, SETTINGS
-from ..storage import get_store
+from ..storage import find_template, get_store
 from .pipeline import SCOPE_FIELDS, report_findings, summary
 
 # Example content of the supplied OFSAA report that must never survive into a generated report.
@@ -190,7 +190,7 @@ def _table_after(doc, heading_text, *header_needles):
 def _template_bytes(local_override=None):
     if local_override:
         return open(local_override, "rb").read()
-    return get_store().read_bytes(SETTINGS["pt_template_path"])
+    return get_store().read_bytes(find_template("pt") or SETTINGS["pt_template_path"])
 
 
 # ---------------------------------------------------------------------------

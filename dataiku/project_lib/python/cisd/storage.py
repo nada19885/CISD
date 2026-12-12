@@ -133,6 +133,34 @@ class DataikuFolderStore(BaseStore):
             pass
 
 
+_TEMPLATE_HINTS = {
+    "isra": ("information security risk assessment", "information_security_risk_assessment", "isra"),
+    "pt": ("penetration", "_pt", "pt_template", "template_pt"),
+}
+
+
+def find_template(kind):
+    """Path of the approved template of this kind ('isra' | 'pt'), or None.
+    The configured path (templates/TEMPLATE_*.docx) wins; otherwise a .docx at the top level of the storage
+    folder whose name matches (e.g. a file dropped there with its original name) is used."""
+    from .config import SETTINGS
+    store = get_store()
+    configured = SETTINGS["isra_template_path" if kind == "isra" else "pt_template_path"]
+    if store.exists(configured):
+        return configured
+    hints = _TEMPLATE_HINTS[kind]
+    for p in store.list(""):
+        name = p.lstrip("/")
+        low = name.lower()
+        if low.startswith("assessments/") or "/" in name.strip("/").replace("templates/", "", 1):
+            continue
+        base = os.path.basename(low)
+        if low.endswith(".docx") and not base.startswith("~$") and "template" in base \
+                and any(h in base for h in hints):
+            return name
+    return None
+
+
 _STORE = None
 _STORE_LOCK = threading.Lock()
 _ASSESSMENT_LOCKS = {}

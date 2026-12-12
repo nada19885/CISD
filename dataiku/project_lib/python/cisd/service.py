@@ -13,7 +13,7 @@ import uuid
 
 from . import ingest
 from .config import ISRA_DOC_ROLES, PT_DOC_ROLES, RULESET_VERSION
-from .storage import assessment_lock, get_store
+from .storage import assessment_lock, find_template, get_store
 from .util import new_id, now_iso, seq_id, sha256
 
 ADMIN_USERS = set()  # optionally fill with Dataiku logins allowed to see every assessment
@@ -391,7 +391,7 @@ def export_report(aid, actor, mode):
         st = load_state(aid, actor)
         from .config import SETTINGS
         key = "isra_template_path" if st["type"] == "isra" else "pt_template_path"
-        if not get_store().exists(SETTINGS[key]):
+        if not find_template(st["type"]):
             raise ServiceError(
                 f"The approved {st['type'].upper()} Word template has not been uploaded yet. "
                 "An administrator must upload it under Administration -> Approved templates "
@@ -431,8 +431,8 @@ def get_report(aid, actor, report_id):
 
 def template_status():
     from .config import SETTINGS
-    s = get_store()
-    return {"isra": s.exists(SETTINGS["isra_template_path"]), "pt": s.exists(SETTINGS["pt_template_path"])}
+    return {"isra": bool(find_template("isra")), "pt": bool(find_template("pt")),
+            "isra_file": find_template("isra"), "pt_file": find_template("pt")}
 
 
 def upload_template(kind, data, actor):
