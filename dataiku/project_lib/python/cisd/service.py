@@ -389,6 +389,13 @@ def export_report(aid, actor, mode):
         raise ServiceError("mode must be draft or reviewed")
     with assessment_lock(aid):
         st = load_state(aid, actor)
+        from .config import SETTINGS
+        key = "isra_template_path" if st["type"] == "isra" else "pt_template_path"
+        if not get_store().exists(SETTINGS[key]):
+            raise ServiceError(
+                f"The approved {st['type'].upper()} Word template has not been uploaded yet. "
+                "An administrator must upload it under Administration -> Approved templates "
+                f"(expected at {SETTINGS[key]} in the storage folder), then export again.")
         if st["type"] == "isra":
             from .isra.export import build_report, export_gates
         else:

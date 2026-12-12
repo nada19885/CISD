@@ -28,7 +28,7 @@ MANIFEST = {
     "pt/__init__.py": "e3b0c44298fc1c14",
     "pt/export.py": "6c3440dbef228345",
     "pt/pipeline.py": "5463a3f5323fbaca",
-    "service.py": "438248154fd9f43e",
+    "service.py": "3800e6529d889c4f",
     "storage.py": "461c65a2b8985fcd",
     "tools.py": "7346d264fed9abd1",
     "util.py": "4ea557816e8b8606",
