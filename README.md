@@ -85,7 +85,8 @@ tests/               e2e_local.py and export tests
    another name or id, update `SETTINGS["managed_folder"]`. Upload the approved templates to
    `templates/TEMPLATE_ISRA.docx` and `templates/TEMPLATE_PT.docx`. Administrators can also upload them later from
    the *Administration* page; each upload is checked and written to `templates/audit.jsonl`.
-4. **LLM**: set `SETTINGS["llm_id"]` in `config.py` to the bank-authorised LLM Mesh model. The id is shown in
+4. **LLM**: the id has the form `openai:<connection name>:<model>`. Set it in the project variable `cisd_llm_id`
+   (*Project → Variables*, `{"cisd_llm_id": "..."}`) or in `SETTINGS["llm_id"]` in `config.py`. Use *Administration → Test LLM connection* to see the ids available. The id is shown in
    *LLM Mesh* and through `project.list_llms()`. The default is the id used by the previous portal.
 5. **Administrators**: put the Dataiku logins allowed to replace templates and approve catalogue entries in
    `service.ADMIN_USERS`.

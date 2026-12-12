@@ -19,7 +19,9 @@ RULESET_VERSION = "ISRA-PT-RULES-0.1"
 # ---------------------------------------------------------------------------
 SETTINGS = {
     # LLM Mesh model id (Dataiku > LLM Mesh). Must be a bank-authorised model.
-    "llm_id": "openai:Marwan_openrouter:qwen/qwen3-32b",
+    # Format: openai:<connection name>:<model id>. Can be overridden without code changes by a Dataiku project
+    # variable "cisd_llm_id" (Project > Variables, "standard" JSON) or the env var CISD_LLM_ID.
+    "llm_id": "openai:Marwan_openrouter_personal:qwen/qwen3-32b",
     # Managed folder (id or name) used for originals, state, templates and exports.
     "managed_folder": "cisd_workbench",
     # Paths of the approved Word templates inside the managed folder.

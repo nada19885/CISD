@@ -27,11 +27,36 @@ def set_backend(fn):
     _BACKEND = fn
 
 
+_ID_CACHE = {"at": 0.0, "id": None}
+
+
+def resolve_llm_id(project=None):
+    """llm id to use: env CISD_LLM_ID > project variable cisd_llm_id > SETTINGS['llm_id'] (cached for 30 s)."""
+    import os
+    import time
+    if os.environ.get("CISD_LLM_ID"):
+        return os.environ["CISD_LLM_ID"]
+    if _ID_CACHE["id"] and time.time() - _ID_CACHE["at"] < 30:
+        return _ID_CACHE["id"]
+    llm_id = SETTINGS["llm_id"]
+    try:
+        if project is None:
+            import dataiku
+            project = dataiku.api_client().get_default_project()
+        v = (project.get_variables().get("standard") or {}).get("cisd_llm_id")
+        if v and str(v).strip():
+            llm_id = str(v).strip()
+    except Exception:  # noqa: BLE001 - not inside Dataiku / variables unavailable
+        pass
+    _ID_CACHE.update(at=time.time(), id=llm_id)
+    return llm_id
+
+
 def _dataiku_complete(system_prompt, user_prompt):
     import dataiku
     client = dataiku.api_client()
     project = client.get_default_project()
-    llm = project.get_llm(SETTINGS["llm_id"])
+    llm = project.get_llm(resolve_llm_id(project))
     completion = llm.new_completion()
     if SETTINGS.get("llm_temperature") is not None:
         try:
@@ -59,7 +84,7 @@ def describe_failure(resp):
 
 def diagnose():
     """Connection test for the Administration page: one tiny call + the LLM ids this project can see."""
-    out = {"llm_id": SETTINGS["llm_id"], "ok": False, "detail": None, "available": [], "user_note": None}
+    out = {"llm_id": resolve_llm_id() if _BACKEND is None else SETTINGS["llm_id"], "ok": False, "detail": None, "available": [], "user_note": None}
     if _BACKEND is not None:
         out.update(ok=True, detail="mock backend (local development)")
         return out
@@ -82,9 +107,10 @@ def diagnose():
     except Exception as e:  # noqa: BLE001
         out["detail"] = str(e)[:500]
     ids = [x["id"] for x in out["available"]]
-    if ids and SETTINGS["llm_id"] not in ids:
-        out["user_note"] = ("The configured llm_id is NOT in the list of LLMs available to this project/user. "
-                            "Set SETTINGS['llm_id'] in config.py to one of the ids listed.")
+    if ids and out["llm_id"] not in ids:
+        out["user_note"] = ("The configured LLM id is NOT in the list of LLMs available to this project/user. Set the project "
+                            "variable cisd_llm_id (Project > Variables: {\"cisd_llm_id\": \"<id from the list>\"}) or edit "
+                            "SETTINGS['llm_id'] in config.py.")
     return out
 
 
