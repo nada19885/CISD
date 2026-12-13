@@ -78,17 +78,28 @@ def extract_facts(state, blocks, kind, on_progress=None, keep=None):
         ids = {b["block_id"] for b in chunk}
         by_id = {b["block_id"]: b for b in chunk}
 
-        def validate(obj, ids=ids):
+        def validate(obj, final=False, ids=ids):
             if not isinstance(obj, dict) or not isinstance(obj.get("facts"), list):
                 raise ValueError("top-level object must contain a 'facts' list")
+            kept = []
             for f in obj["facts"]:
-                if not f.get("attribute"):
+                if not isinstance(f, dict) or not f.get("attribute"):
+                    if final:
+                        continue
                     raise ValueError("every fact needs an attribute")
-                bad = [x for x in f.get("block_ids") or [] if x not in ids]
-                if bad:
+                cited = f.get("block_ids") or []
+                cited = [cited] if isinstance(cited, str) else list(cited)
+                bad = [x for x in cited if x not in ids]
+                if bad and not final:
                     raise ValueError(f"unknown block ids {bad[:3]}; use only ids shown in SOURCE BLOCKS")
-                if not f.get("block_ids"):
+                good = [x for x in cited if x in ids]
+                if not good:
+                    if final:
+                        continue  # a fact without valid evidence is never kept
                     raise ValueError(f"fact '{f.get('attribute')}' has no block_ids")
+                f["block_ids"] = good
+                kept.append(f)
+            obj["facts"] = kept
 
         user = f"SOURCE BLOCKS (chunk {i + 1}/{len(chunks)}):\n{_block_lines(chunk)}"
         obj, m = complete_json("LLM1_FACTS_" + kind.upper(), system, user, validate=validate)

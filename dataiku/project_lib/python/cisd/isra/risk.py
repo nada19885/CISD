@@ -10,7 +10,7 @@ and is given to LLM 3 as impact context - never as an automatic severity floor.
 """
 import json
 
-from ..config import IMPACT_RUBRIC, ISRA_RISK_AREAS, LIKELIHOOD_RUBRIC
+from ..config import IMPACT_RUBRIC, ISRA_RISK_AREAS, LIKELIHOOD_RUBRIC, SETTINGS
 from ..facts import fact_lines
 from ..llm import complete_json
 from ..util import now_iso, seq_id, similarity
@@ -69,18 +69,9 @@ def _basis_items(state):
     return nc, routed, gaps, testing
 
 
-def run_risk_assessment(state, only_controls=None):
-    """Returns (control_decisions, new_findings, meta). Does not mutate state."""
-    nc, routed, gaps, testing = _basis_items(state)
-    if only_controls:
-        nc = [x for x in nc if x["id"] in only_controls]
-        routed = [x for x in routed if x["id"] in only_controls]
-        gaps, testing = [], []
-    allowed_basis = {x["id"] for x in nc + routed + gaps + testing}
-    if not allowed_basis:
-        return {}, [], {"skipped": "no gaps or routed controls"}
+def _context(state):
     val = state.get("valuation", {})
-    ctx = {
+    return {
         "application": eff(state, "APP_NAME"),
         "description": eff(state, "APP_DESC"),
         "criticality": val.get("criticality") or "pending",
@@ -88,6 +79,10 @@ def run_risk_assessment(state, only_controls=None):
         "valuation_inputs": {p["label"]: p["value"] for p in val.get("params", [])},
         "intended_users": eff(state, "APP_INTENDED_USERS"),
     }
+
+
+def _assess_batch(state, ctx, nc, routed, gaps, testing):
+    """One LLM 3 call over a small batch of basis items (keeps each answer short enough not to be cut off)."""
     fact_ids = set()
     for x in nc + routed:
         fact_ids.update(x["fact_ids"])
@@ -104,35 +99,80 @@ def run_risk_assessment(state, only_controls=None):
             "\n\nRELEVANT_FACTS:\n" + fact_lines(rel_facts))
     known_facts = {f["fact_id"] for f in state["facts"]}
     routed_ids = {x["id"] for x in routed}
+    ignored = []
 
-    def validate(obj):
-        if not isinstance(obj, dict) or "risks" not in obj:
+    def validate(obj, final=False):
+        if not isinstance(obj, dict) or not isinstance(obj.get("risks"), list):
             raise ValueError("must return control_decisions and risks")
+        # Decisions are only accepted for ROUTED_CONTROLS. A decision for any other control (e.g. one the rules already
+        # evaluated) is ignored, not retried: the deterministic rule result stands.
+        kept = []
         for d in obj.get("control_decisions") or []:
-            if d.get("control_id") not in routed_ids:
-                raise ValueError(f"control_decisions only for ROUTED_CONTROLS, got {d.get('control_id')}")
-        nc_after = {x["id"] for x in nc} | {d["control_id"] for d in obj.get("control_decisions") or []
-                                           if d.get("proposed_validation") == "Non-Compliant"}
+            if isinstance(d, dict) and d.get("control_id") in routed_ids:
+                kept.append(d)
+            else:
+                ignored.append(d.get("control_id") if isinstance(d, dict) else None)
+        obj["control_decisions"] = kept
+        nc_after = {x["id"] for x in nc} | {d["control_id"] for d in kept if d.get("proposed_validation") == "Non-Compliant"}
         basis_ok = nc_after | {x["id"] for x in gaps + testing}
+        good_risks = []
         for r in obj["risks"]:
-            rel = r.get("related_questions") or []
-            if not rel or any(q not in basis_ok for q in rel):
+            # a risk may only relate to real basis ids: unknown ids are dropped, a risk with none left is rejected
+            # (retried; on the last attempt it is dropped - a risk without a real basis is never kept)
+            rel = [q for q in (r.get("related_questions") or []) if q in basis_ok]
+            if not rel:
+                if final:
+                    ignored.append("risk:" + str(r.get("title"))[:60])
+                    continue
                 raise ValueError(f"risk '{r.get('title')}' must relate only to basis ids {sorted(basis_ok)[:12]}")
+            r["related_questions"] = rel
             for k in ("impact", "likelihood"):
                 v = r.get(k)
                 if v is not None and (not isinstance(v, int) or not 1 <= v <= 5):
-                    raise ValueError(f"{k} must be integer 1-5 or null")
+                    if final:
+                        r[k] = None  # unrated: the analyst sets it
+                    else:
+                        raise ValueError(f"{k} must be integer 1-5 or null")
+            good_risks.append(r)
+        obj["risks"] = good_risks
 
     obj, meta = complete_json("LLM3_ISRA_RISK", SYSTEM, user, validate=validate)
+    if ignored:
+        meta["ignored_decisions"] = [str(x) for x in ignored]
     decisions = {}
     for d in obj.get("control_decisions") or []:
         decisions[d["control_id"]] = {"proposed_validation": d.get("proposed_validation"), "reason": d.get("reason"),
                                       "fact_ids": [f for f in d.get("fact_ids") or [] if f in known_facts],
                                       "origin": "llm3", "at": now_iso()}
-    findings = []
-    for r in obj["risks"]:
-        findings.append(_finding_from(r, known_facts, "llm3"))
+    findings = [_finding_from(r, known_facts, "llm3") for r in obj["risks"]]
     return decisions, findings, meta
+
+
+def run_risk_assessment(state, only_controls=None, on_progress=None):
+    """Returns (control_decisions, new_findings, meta). Does not mutate state.
+    The basis items are assessed in batches (SETTINGS['llm3_batch_size']) so each model answer stays short."""
+    nc, routed, gaps, testing = _basis_items(state)
+    if only_controls:
+        nc = [x for x in nc if x["id"] in only_controls]
+        routed = [x for x in routed if x["id"] in only_controls]
+        gaps, testing = [], []
+    if not (nc or routed or gaps or testing):
+        return {}, [], {"skipped": "no gaps or routed controls"}
+    ctx = _context(state)
+    tagged = ([("nc", x) for x in nc] + [("routed", x) for x in routed] +
+              [("gap", x) for x in gaps] + [("test", x) for x in testing])
+    size = max(1, int(SETTINGS.get("llm3_batch_size", 5)))
+    batches = [tagged[i:i + size] for i in range(0, len(tagged), size)]
+    decisions, findings, metas = {}, [], []
+    for n, batch in enumerate(batches, start=1):
+        if on_progress:
+            on_progress(f"risk assessment: batch {n}/{len(batches)}")
+        pick = lambda kind: [x for k, x in batch if k == kind]  # noqa: E731
+        d, f, m = _assess_batch(state, ctx, pick("nc"), pick("routed"), pick("gap"), pick("test"))
+        decisions.update(d)
+        findings.extend(f)
+        metas.append(m)
+    return decisions, findings, metas
 
 
 def _finding_from(r, known_facts, origin):

@@ -5,6 +5,7 @@ retries, no hidden-reasoning capture.
 Every prompt carries a `TASK:` line so the local mock can dispatch, and so the
 audit trail records which logical stage produced an output.
 """
+import inspect
 import json
 import logging
 import re
@@ -169,18 +170,24 @@ def complete_json(task, system_prompt, user_prompt, validate=None, max_retries=N
     sys_p = f"TASK: {task}\n{UNTRUSTED_NOTICE}\n{system_prompt}\nRespond with JSON only. /no_think"
     errors = []
     prompt = user_prompt
+    takes_final = bool(validate) and "final" in inspect.signature(validate).parameters
     for attempt in range(max_retries + 1):
         try:
             text = raw_complete(sys_p, prompt)
             obj = extract_json(text)
             if validate:
-                validate(obj)
+                # a validator that accepts `final` may repair instead of reject on the last attempt
+                validate(obj, final=(attempt == max_retries)) if takes_final else validate(obj)
             return obj, {"task": task, "attempts": attempt + 1, "errors": errors}
         except Exception as e:  # noqa: BLE001 - bounded retry on any parse/validation failure
             msg = str(e)[:300]
             errors.append(msg)
             log.warning("LLM task %s attempt %s failed: %s", task, attempt + 1, msg)
-            prompt = (user_prompt + "\n\nYOUR PREVIOUS ANSWER WAS REJECTED: " + msg +
+            hint = ""
+            if "unterminated" in msg or "no JSON" in msg:
+                hint = (" Your reply was cut off or was not JSON: keep every text field to at most two short sentences, "
+                        "return fewer items if needed, and make sure the JSON is complete.")
+            prompt = (user_prompt + "\n\nYOUR PREVIOUS ANSWER WAS REJECTED: " + msg + hint +
                       "\nReturn corrected JSON only, following the schema exactly.")
     raise RuntimeError(f"LLM task {task} failed after {max_retries + 1} attempts: {errors[-1] if errors else ''}")
 

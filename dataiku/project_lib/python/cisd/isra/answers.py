@@ -53,16 +53,23 @@ def question_groups():
 
 
 def _validate_factory(qids, fact_ids, block_ids):
-    def validate(obj):
+    def validate(obj, final=False):
         if not isinstance(obj, dict) or not isinstance(obj.get("answers"), list):
             raise ValueError("must return {'answers': [...]}")
-        got = {a.get("question_id") for a in obj["answers"]}
+        got = {a.get("question_id") for a in obj["answers"] if isinstance(a, dict)}
         missing = [q for q in qids if q not in got]
         if missing:
-            raise ValueError(f"answers missing for {missing[:6]} - answer every question (status unknown if no evidence)")
+            if not final:
+                raise ValueError(f"answers missing for {missing[:6]} - answer every question (status unknown if no evidence)")
+            # last attempt: never fail the whole stage - an unanswered question is simply unknown
+            for q in missing:
+                obj["answers"].append({"question_id": q, "status": "unknown",
+                                       "explanation": "The model did not return an answer for this question."})
         for a in obj["answers"]:
             if a.get("status") not in ("answered", "unknown", "conflict"):
-                raise ValueError(f"invalid status for {a.get('question_id')}")
+                if not final:
+                    raise ValueError(f"invalid status for {a.get('question_id')}")
+                a["status"] = "unknown"
     return validate
 
 

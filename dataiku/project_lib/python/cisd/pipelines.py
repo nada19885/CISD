@@ -139,7 +139,7 @@ def isra_assess(aid, actor, progress, only_controls=None, **kw):
     st = load_state(aid)
     if not st.get("controls"):
         raise ServiceError("Run question answering and rules first.")
-    decisions, findings, meta = run_risk_assessment(st, only_controls=only_controls)
+    decisions, findings, meta = run_risk_assessment(st, only_controls=only_controls, on_progress=progress)
     with assessment_lock(aid):
         st = load_state(aid)
         st["control_llm"].update(decisions)
