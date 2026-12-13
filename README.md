@@ -42,7 +42,7 @@ dataiku/project_lib/python/cisd/   -> Dataiku project library  (Libraries > pyth
     ingest.py         xlsx/csv/docx/pdf -> cited blocks; images -> assets (no OCR)
     facts.py          LLM1 fact extraction + merge/conflicts
     service.py        assessments, access control, documents, jobs, metadata, export
-    edits.py          analyst/tester edits (always with reason + audit)
+    edits.py          analyst/tester edits (audited; the reason is optional)
     pipelines.py      background stages
     docx_engine.py    in-place Word template filling
     tools.py          CR summarizer + BRD gap detector (original prompts)
@@ -77,19 +77,22 @@ tests/               e2e_local.py and export tests
      on import; the workbench verifies this at start-up and fails with a clear message if it ever does not.
    * The full frozen list of the P311 env, a minimal list and a checker are in `env/` (see `env/README.md`).
    * Check with `python tests/test_env_compat.py` (run from a notebook or the code env), or open
-     *Administration → Code environment* in the webapp.
+     the diagnostics page (open the webapp with `#admin` added to its address; the *Diagnostics* tab appears).
    * `docling` and `rapidocr` are also in P311; they are the natural candidates when OCR is added later.
 2. **Project library**: in *Libraries*, create the folder `python/cisd` and copy in the content of
    `dataiku/project_lib/python/cisd`, keeping the `isra/` and `pt/` subfolders and their `__init__.py` files.
 3. **Managed folder**: create a managed folder named **`cisd_workbench`** on bank-approved storage. If you use
-   another name or id, update `SETTINGS["managed_folder"]`. Upload the approved templates to
-   `templates/TEMPLATE_ISRA.docx` and `templates/TEMPLATE_PT.docx`. Administrators can also upload them later from
-   the *Administration* page; each upload is checked and written to `templates/audit.jsonl`.
+   another name or id, update `SETTINGS["managed_folder"]`. Upload the approved Word templates into the folder, either
+   as `templates/TEMPLATE_ISRA.docx` and `templates/TEMPLATE_PT.docx`, or with their original names at the top of the
+   folder (e.g. `TEMPLATE_APPLICATION_Information Security Risk Assessment Report_V0.1.docx`): files whose name
+   contains "template" and "Information Security Risk Assessment" / "Penetration" are found automatically.
 4. **LLM**: the id has the form `openai:<connection name>:<model>`. Set it in the project variable `cisd_llm_id`
-   (*Project → Variables*, `{"cisd_llm_id": "..."}`) or in `SETTINGS["llm_id"]` in `config.py`. Use *Administration → Test LLM connection* to see the ids available. The id is shown in
+   (*Project → Variables*, `{"cisd_llm_id": "..."}`) or in `SETTINGS["llm_id"]` in `config.py`. The *Diagnostics* tab (see above) has a *Test LLM connection* button that lists the ids available. The id is shown in
    *LLM Mesh* and through `project.list_llms()`. The default is the id used by the previous portal.
-5. **Administrators**: put the Dataiku logins allowed to replace templates and approve catalogue entries in
-   `service.ADMIN_USERS`.
+5. **Access (test phase)**: `SETTINGS["open_access"]` is `True`, so every signed-in user can open and edit every
+   assessment and there is no Administration page. For production set it to `False`: access is then limited to the
+   owner, the members added with the *Access* button, and the logins in `service.ADMIN_USERS`.
+   Change reasons are optional; `edits._need_reason` is the single place to require them again.
 6. **Webapp**: create a *Standard webapp* (with a Python backend) and paste:
    * `body.html` → **HTML** tab, `style.css` → **CSS** tab, `app.js` → **JS** tab
    * `backend.py` → **Python** tab, using the code environment from step 1.

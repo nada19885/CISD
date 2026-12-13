@@ -44,7 +44,7 @@ def actor():
 
 
 def is_admin(user):
-    return user in service.ADMIN_USERS
+    return bool(SETTINGS.get("open_access")) or user in service.ADMIN_USERS
 
 
 # -----------------------------------------------------------------------------
@@ -96,7 +96,8 @@ def _file(data, filename, mimetype=None, inline=False):
 @app.route("/api/me")
 def me():
     u = actor()
-    return jsonify({"user": u, "admin": is_admin(u), "llm_id": SETTINGS["llm_id"]})  # effective id: /api/llm/test
+    return jsonify({"user": u, "admin": is_admin(u), "open_access": bool(SETTINGS.get("open_access")),
+                    "llm_id": SETTINGS["llm_id"]})  # effective id: /api/llm/test
 
 
 @app.route("/api/environment")

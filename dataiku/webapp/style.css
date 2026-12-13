@@ -141,3 +141,15 @@ textarea.json { font-family: Consolas, monospace; font-size: 12px; min-height: 1
 .md h1, .md h2, .md h3 { color: var(--teal); }
 .thumb { max-width: 220px; max-height: 140px; border: 1px solid var(--line); border-radius: 3px; background: #fff; }
 .pill-list { display: flex; flex-wrap: wrap; gap: 4px; }
+
+/* processing steps, structured answers */
+.btn.big { padding: 9px 20px; font-size: 14px; font-weight: 600; }
+table.steps td { vertical-align: top; }
+table.steps td:first-child { width: 38%; }
+details.tech { margin-top: 3px; font-size: 11px; color: var(--muted); }
+details.tech summary { cursor: pointer; }
+details.tech pre { white-space: pre-wrap; max-height: 160px; overflow: auto; background: #f4f6f8; padding: 6px; margin: 4px 0 0; }
+summary.sum-h { cursor: pointer; font-weight: 600; color: var(--teal); }
+table.mini { border-collapse: collapse; font-size: 12px; margin: 2px 0; }
+table.mini th, table.mini td { border: 1px solid var(--line); padding: 2px 8px; text-align: left; vertical-align: top; }
+table.mini th { background: #f1f4f6; color: var(--muted); font-weight: 600; text-transform: capitalize; }

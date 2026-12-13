@@ -24,6 +24,9 @@ SETTINGS = {
     "llm_id": "openai:Marwan_openrouter_personal:qwen/qwen3-32b",
     # Managed folder (id or name) used for originals, state, templates and exports.
     "managed_folder": "cisd_workbench",
+    # TEST PHASE: every signed-in user can open and edit every assessment and is treated as an administrator.
+    # Set to False for production: access is then limited to the owner, listed members and ADMIN_USERS.
+    "open_access": True,
     # Paths of the approved Word templates inside the managed folder.
     "isra_template_path": "templates/TEMPLATE_ISRA.docx",
     "pt_template_path": "templates/TEMPLATE_PT.docx",

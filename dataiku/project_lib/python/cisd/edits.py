@@ -17,8 +17,9 @@ from .util import now_iso, seq_id
 
 
 def _need_reason(reason):
-    if not reason or len(reason.strip()) < 3:
-        raise ServiceError("A reason is required for this change.")
+    """A reason is optional (recorded in the audit trail when given). Kept as a hook so a rule can be re-enabled
+    for production by raising ServiceError here."""
+    return None
 
 
 # ===========================================================================
@@ -54,7 +55,7 @@ def revert_answer(aid, actor, qid, reason):
         a["value"] = a.get("ai_value_latest", a.get("ai_value"))
         a["status"] = a.get("ai_status_latest") or ("answered" if a["value"] is not None else "unknown")
         a["overridden"] = False
-        a.setdefault("history", []).append({"at": now_iso(), "actor": actor, "old": {"value": old}, "reason": "revert: " + reason})
+        a.setdefault("history", []).append({"at": now_iso(), "actor": actor, "old": {"value": old}, "reason": "revert" + (": " + reason if reason else "")})
         st["last_change_notes"] = recompute_isra(st)
         audit(st, actor, "revert_answer", qid, old, a["value"], reason)
         return save_state(st)

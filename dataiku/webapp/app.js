@@ -93,6 +93,23 @@
       .map(function (k) { return k.replace(/_/g, " ") + ": " + fmtItem(v[k]); }).join("; ");
     return String(v);
   }
+  // structured answers: list of records -> small table, record -> key/value list
+  function renderValue(v) {
+    if (v === null || v === undefined || v === "") return h("span", { class: "muted", text: "—" });
+    if (Array.isArray(v) && v.length && v.every(function (x) { return x && typeof x === "object" && !Array.isArray(x); })) {
+      var cols = [];
+      v.forEach(function (r) { Object.keys(r).forEach(function (k) { if (cols.indexOf(k) < 0 && r[k] !== null && r[k] !== "" && r[k] !== undefined) cols.push(k); }); });
+      if (!cols.length) return h("span", { class: "muted", text: "—" });
+      var t = h("table", { class: "mini" }, h("tr", null, cols.map(function (k) { return h("th", { text: k.replace(/_/g, " ") }); })));
+      v.forEach(function (r) { t.appendChild(h("tr", null, cols.map(function (k) { return h("td", { text: r[k] === null || r[k] === undefined ? "" : (typeof r[k] === "object" ? fmt(r[k]) : String(r[k])) }); }))); });
+      return t;
+    }
+    if (v && typeof v === "object" && !Array.isArray(v)) {
+      var keys = Object.keys(v).filter(function (k) { return v[k] !== null && v[k] !== "" && v[k] !== undefined; });
+      if (keys.length > 1) return h("table", { class: "mini" }, keys.map(function (k) { return h("tr", null, h("th", { text: k.replace(/_/g, " ") }), h("td", { text: typeof v[k] === "object" ? fmt(v[k]) : String(v[k]) })); }));
+    }
+    return h("span", { text: fmt(v) });
+  }
   function fmtItem(x) { return (x !== null && typeof x === "object") ? (x.name || x.title || x.statement || x.data_element || JSON.stringify(x)) : String(x); }
   function when(iso) { if (!iso) return ""; try { return new Date(iso).toLocaleString(); } catch (e) { return iso; } }
   function sevBadge(s, suffix) { return s ? h("span", { class: "badge sev-" + String(s).replace(/\s+/g, ""), text: s + (suffix || "") }) : h("span", { class: "badge warn", text: "Pending" }); }
@@ -125,7 +142,7 @@
   function download(path) { window.open(backend(path), "_blank"); }
 
   // ---------------------------------------------------------------------------
-  // modal (every change requires a reason when the server asks for one)
+  // modal (a reason is optional and goes to the audit trail)
   // ---------------------------------------------------------------------------
   var modalState = null;
   function openModal(title, content, onSave, saveLabel) {
@@ -147,8 +164,8 @@
   }
   function field(label, input, hint) { return h("div", null, h("label", { class: "f", text: label }), input, hint ? h("div", { class: "hint", text: hint }) : null); }
   function reasonField() {
-    var r = h("textarea", { id: "m-reason", placeholder: "Why is this change made? (recorded in the audit trail)" });
-    return field("Reason (required)", r);
+    var r = h("textarea", { id: "m-reason", placeholder: "Optional - recorded in the audit trail" });
+    return field("Reason (optional)", r);
   }
   function reasonVal() { var r = $("m-reason"); return r ? r.value.trim() : ""; }
   function select(id, options, val, blank) {
@@ -279,14 +296,14 @@
     var head = h("div", { class: "row" },
       h("button", { class: "btn small", text: "← All assessments", onclick: function () { S.st = null; render(); } }),
       h("h1", { style: "margin:0 0 0 8px", text: st.name }), badge(st.type === "isra" ? "ISRA" : "Grey Box PT", "info"),
-      h("span", { class: "muted small", text: "rev " + st.revision + " · owner " + st.access.owner }),
+      h("span", { class: "muted small", text: "rev " + st.revision + " · created by " + st.access.owner }),
       h("span", { class: "spacer" }),
-      h("button", { class: "btn small", text: "Access", onclick: editAccess }),
+      S.me.open_access ? null : h("button", { class: "btn small", text: "Access", onclick: editAccess }),
       h("button", { class: "btn small", text: "Reload", onclick: refresh }));
     v.appendChild(head);
     if (S.job && S.job.status === "running") {
       v.appendChild(h("div", { class: "jobbar" }, h("div", { class: "spinner" }),
-        h("span", { text: "Running “" + S.job.stage + "” " + (S.job.progress || "") + " — edits are locked until it finishes." })));
+        h("span", { text: "Running: " + stageName(S.job.stage) + " " + (S.job.progress || "") + " — edits are locked until it finishes." })));
     }
     Object.keys(st.stale || {}).forEach(function (k) { if (st.stale[k]) v.appendChild(h("div", { class: "stale", text: "⚠ " + st.stale[k] })); });
     var tabs = h("div", { class: "tabs" });
@@ -418,23 +435,58 @@
     ["candidates", "Rebuild candidates", "Regroup extracted testing facts into candidates (confirmed decisions are kept)."],
     ["scope", "2 · Scope & tools", "Fills the nine scope fields and lists tools actually stated in the evidence."],
     ["draft_all", "3 · Draft confirmed findings", "Drafts description, impact, OWASP and recommendation for each confirmed finding; tester ratings preserved."]];
+  var STAGE_LABEL = { full: "Run all steps", extract: "Extract facts", answer: "Answer questions", rules: "Rules & valuation", assess: "Risk assessment",
+    reassess: "Reassess stale findings", prepare: "Extract & build candidates", candidates: "Rebuild candidates", scope: "Scope & tools", draft_all: "Draft findings", draft: "Draft findings" };
+  function stageName(x) { return STAGE_LABEL[x] || x; }
+  var STAGE_KEY = { prepare: "extract", draft_all: "draft", full: "assess" };
+  function stageSummary(key, rec, st) {
+    var m = rec.meta || {};
+    if (key === "extract") return (m.facts !== undefined ? m.facts + " facts read from the documents" : "") + (m.conflicts ? " · " + m.conflicts + " conflict(s) to resolve" : "");
+    if (key === "answer") {
+      var an = st.answers || {}, ids = Object.keys(an), n = ids.length;
+      var unk = ids.filter(function (q) { return an[q].status === "unknown"; }).length, cf = ids.filter(function (q) { return an[q].status === "conflict"; }).length;
+      return n + " questions · " + (n - unk - cf) + " answered, " + unk + " unknown" + (cf ? ", " + cf + " conflicting" : "");
+    }
+    if (key === "rules") return m.criticality ? "Criticality: " + m.criticality : "";
+    if (key === "assess") return (m.decisions !== undefined ? m.decisions + " controls assessed" : "") + (m.new_candidates !== undefined ? " · " + m.new_candidates + " findings drafted" : "");
+    if (key === "candidates") return m.candidates !== undefined ? m.candidates + " finding candidates" : "";
+    if (key === "scope") return "Scope and tools filled in";
+    if (key === "draft") return m.findings !== undefined ? m.findings + " findings drafted" : "";
+    return "";
+  }
   function tabPipeline(c, st) {
-    var stages = st.type === "isra" ? ISRA_STAGES : PT_STAGES;
+    var isra = st.type === "isra";
     var running = S.job && S.job.status === "running";
+    var stages = (isra ? ISRA_STAGES : PT_STAGES).filter(function (s) { return s[0] !== "full"; });
+    var head = h("div", { class: "card" });
+    if (isra) {
+      var fullRec = (st.stages || {}).assess;
+      head.appendChild(h("div", { class: "row" }, h("button", { class: "btn primary big", text: "Run all steps", disabled: running, onclick: function () { startJob("full"); } }),
+        h("span", { class: "muted", text: "Reads the documents, answers the questions, applies the rules and drafts the findings. It takes a few minutes." })));
+    } else {
+      head.appendChild(h("p", { class: "muted", text: "Run the steps in order. Between step 1 and step 3, confirm the finding candidates on the “Finding candidates” tab - the report only contains what the tester confirms." }));
+    }
+    var t = h("table", { class: "data steps" });
     stages.forEach(function (s) {
-      var rec = (st.stages || {})[{ prepare: "extract", draft_all: "draft", full: "assess" }[s[0]] || s[0]];
-      c.appendChild(h("div", { class: "card compact" }, h("div", { class: "row" },
-        h("button", { class: "btn " + (s[0] === "full" || s[0] === "prepare" ? "primary" : ""), text: s[1], disabled: running, onclick: function () { startJob(s[0]); } }),
-        h("span", { text: s[2] }), h("span", { class: "spacer" }),
-        rec ? h("span", { class: "small muted" }, badge(rec.status, rec.status === "done" ? "ok" : rec.status === "failed" ? "bad" : "warn"), " " + when(rec.at)) : h("span", { class: "small muted", text: "not run" })),
-        rec && rec.error ? h("div", { class: "error small", text: rec.error }) : null,
-        rec && rec.meta ? h("div", { class: "small muted mono", text: JSON.stringify(rec.meta).slice(0, 300) }) : null));
+      var key = STAGE_KEY[s[0]] || s[0];
+      var rec = (st.stages || {})[key];
+      var status = rec ? badge(rec.status === "done" ? "done" : rec.status, rec.status === "done" ? "ok" : rec.status === "failed" ? "bad" : "warn") : badge("not run", "");
+      var summary = rec && rec.status === "done" ? stageSummary(key, rec, st) : "";
+      var tech = rec && rec.meta ? h("details", { class: "tech" }, h("summary", { text: "technical details" }), h("pre", { class: "mono small", text: JSON.stringify(rec.meta, null, 1) })) : null;
+      t.appendChild(h("tr", null,
+        h("td", null, h("strong", { text: s[1] }), h("div", { class: "small muted", text: s[2] })),
+        h("td", null, status, rec ? h("div", { class: "small muted", text: when(rec.at) }) : null),
+        h("td", null, summary ? h("div", { text: summary }) : null, rec && rec.error ? h("div", { class: "error small", text: rec.error }) : null, tech),
+        h("td", null, h("button", { class: "btn small", text: rec ? "Re-run" : "Run", disabled: running, onclick: function () { startJob(s[0]); } }))));
     });
+    head.appendChild(t);
+    c.appendChild(head);
     if (S.lastJobError) c.appendChild(h("div", { class: "card" }, h("h3", { text: "Last job failed" }), h("pre", { class: "mono small error", text: S.lastJobError })));
     var facts = st.facts || [];
-    c.appendChild(h("div", { class: "card" }, h("h2", { text: "Extracted facts (" + facts.length + ")" }),
+    c.appendChild(h("div", { class: "card" },
       (st.conflicts || []).length ? h("div", { class: "stale", text: (st.conflicts || []).length + " conflict group(s) detected - resolve them on the Questions tab." }) : null,
-      factTable(facts.slice(0, 300)), facts.length > 300 ? h("p", { class: "muted", text: "Showing the first 300." }) : null));
+      h("details", null, h("summary", { class: "sum-h", text: "Extracted facts (" + facts.length + ") - what the model read from the documents" }),
+        factTable(facts.slice(0, 300)), facts.length > 300 ? h("p", { class: "muted", text: "Showing the first 300." }) : null)));
   }
   function factTable(facts) {
     var t = h("table", { class: "data" }, h("tr", null, ["Fact", "Attribute", "Value", "Assertion", "Status", ""].map(function (x) { return h("th", { text: x }); })));
@@ -454,8 +506,8 @@
     S.poll = setTimeout(function () {
       api("GET", "/api/jobs/" + jid).then(function (j) {
         S.job = j;
-        if (j.status === "running") { var jb = document.querySelector(".jobbar span"); if (jb) jb.textContent = "Running “" + j.stage + "” " + (j.progress || "") + " — edits are locked until it finishes."; pollJob(jid); return; }
-        if (j.status === "failed") { S.lastJobError = j.error; toast("Processing failed: " + j.error, true); } else toast("“" + j.stage + "” finished");
+        if (j.status === "running") { var jb = document.querySelector(".jobbar span"); if (jb) jb.textContent = "Running: " + stageName(j.stage) + " " + (j.progress || "") + " — edits are locked until it finishes."; pollJob(jid); return; }
+        if (j.status === "failed") { S.lastJobError = j.error; toast("Processing failed: " + j.error, true); } else toast(stageName(j.stage) + " finished");
         S.job = null; if (S.st) refresh();
       }).catch(function () { pollJob(jid); });
     }, 2000);
@@ -501,7 +553,7 @@
   function answerRow(qid, num, label) {
     var a = ans(qid);
     return h("tr", null, h("td", { class: "small", text: num }), h("td", null, h("div", { text: label }), h("div", { class: "mono small muted", text: qid })),
-      h("td", null, h("div", { text: a && a.value !== undefined ? fmt(a.value) : "—" }),
+      h("td", null, h("div", null, a && a.value !== undefined ? renderValue(a.value) : "—"),
         a && a.explanation ? h("div", { class: "small muted", text: a.explanation }) : null,
         a && a.status === "conflict" && a.alternatives ? h("div", { class: "small error", text: "Conflicting: " + a.alternatives.map(function (x) { return fmt(x.answer); }).join(" vs ") }) : null),
       h("td", null, ansStatus(a)),
@@ -609,6 +661,7 @@
     });
   }
   function reviewFinding(f, decision) {
+    if (decision !== "rejected") return post("/isra/findings/" + f.finding_id + "/review", { decision: decision }, decision === "approved" ? "Approved" : "Returned to review").catch(function (e) { toast(e.message, true); });
     confirmReason({ approved: "Approve", rejected: "Reject", pending_review: "Return to review" }[decision] + " " + f.finding_id, f.title,
       function (r) { return post("/isra/findings/" + f.finding_id + "/review", { decision: decision, reason: r }, "Review recorded"); });
   }
@@ -765,7 +818,7 @@
       h("p", { class: "muted small", text: "Only tools actually used in this test. Proposed tools come from the evidence and must be confirmed." }), box,
       h("div", { class: "row", style: "margin-top:8px" }, h("button", { class: "btn", text: "+ Tool", onclick: function () { tools.push({ name: "", status: "confirmed" }); draw(); } }),
         h("button", { class: "btn primary", text: "Save tools", onclick: function () {
-          openModal("Save tools", [reasonField()], function () { return post("/pt/tools", { tools: tools, reason: reasonVal() }, "Tools saved"); });
+          post("/pt/tools", { tools: tools }, "Tools saved").catch(function (e) { toast(e.message, true); });
         } }))));
   }
   function editScope(f, s) {
@@ -802,8 +855,9 @@
       c.appendChild(h("div", { class: "card" }, h("h2", { text: "1.3 Summary (derived from the confirmed findings)" }), h("p", { text: sum.paragraph }), cnt,
         h("label", { class: "row small", style: "margin-top:8px" }, h("input", { type: "checkbox", checked: st.metadata.test_completed === true, onchange: function (e) {
           var val = e.target.checked;
-          openModal("Test completion", [h("p", { text: val ? "Mark the test as completed? With zero confirmed findings the report will state that no vulnerabilities were identified." : "Mark the test as not completed?" }), reasonField()],
-            function () { return post("/metadata", { changes: { test_completed: val }, reason: reasonVal() }, "Saved"); }, "Confirm");
+          if (val) openModal("Test completion", [h("p", { text: "Mark the test as completed? With zero confirmed findings the report will state that no vulnerabilities were identified." })],
+            function () { return post("/metadata", { changes: { test_completed: true } }, "Saved"); }, "Confirm");
+          else post("/metadata", { changes: { test_completed: false } }, "Saved").catch(function (e) { toast(e.message, true); });
           e.target.checked = !val;
         } }), " Testing completed (required to report zero findings)")));
     }
@@ -835,14 +889,14 @@
           h("div", { class: "k", text: "Impact statement" }), h("div", { text: (F.impact_statement || {}).value || "—" }),
           h("div", { class: "k", text: "Recommendation" }), h("div", { text: (F.recommendation || {}).value || "—" })),
         h("div", { class: "row", style: "margin-top:8px" },
-          f.removed ? h("button", { class: "btn small", text: "Restore", onclick: function () { confirmReason("Restore " + f.name, "", function (r) { return post("/pt/findings/" + f.finding_id + "/remove", { reason: r, restore: true }, "Restored"); }); } }) : [
+          f.removed ? h("button", { class: "btn small", text: "Restore", onclick: function () { post("/pt/findings/" + f.finding_id + "/remove", { restore: true }, "Restored").catch(function (e) { toast(e.message, true); }); } }) : [
             h("button", { class: "btn small", text: "Edit", onclick: function () { editPtFinding(f); } }),
             h("button", { class: "btn small", text: "Redraft", onclick: function () { startJob("draft", { finding_ids: [f.finding_id] }); } }),
-            f.review_status !== "approved" ? h("button", { class: "btn small primary", text: "Approve", onclick: function () { confirmReason("Approve " + f.name, "All fields, ratings, OWASP, risk area and New/Existing must be resolved.", function (r) { return post("/pt/findings/" + f.finding_id + "/review", { decision: "approved", reason: r }, "Approved"); }); } })
-              : h("button", { class: "btn small", text: "Back to draft", onclick: function () { confirmReason("Back to draft", f.name, function (r) { return post("/pt/findings/" + f.finding_id + "/review", { decision: "draft", reason: r }, "Back to draft"); }); } }),
+            f.review_status !== "approved" ? h("button", { class: "btn small primary", text: "Approve", onclick: function () { post("/pt/findings/" + f.finding_id + "/review", { decision: "approved" }, "Approved").catch(function (e) { toast(e.message, true); }); } })
+              : h("button", { class: "btn small", text: "Back to draft", onclick: function () { post("/pt/findings/" + f.finding_id + "/review", { decision: "draft" }, "Back to draft").catch(function (e) { toast(e.message, true); }); } }),
             idx > 0 ? h("button", { class: "btn small", text: "↑", title: "Move up", onclick: function () { move(live, idx, -1); } }) : null,
             idx >= 0 && idx < live.length - 1 ? h("button", { class: "btn small", text: "↓", title: "Move down", onclick: function () { move(live, idx, 1); } }) : null,
-            h("button", { class: "btn small", text: "Propose to catalogue", onclick: function () { confirmReason("Propose catalogue guidance", "Generalised guidance (no application facts, targets or ratings) is sent to catalogue approvers.", function (r) { return api("POST", A("/pt/findings/" + f.finding_id + "/propose-catalogue"), { reason: r }).then(function () { toast("Proposal recorded"); }); }); } }),
+            
             h("button", { class: "btn small danger", text: "Remove", onclick: function () { confirmReason("Remove " + f.name, "Removed findings are excluded from counts and the report.", function (r) { return post("/pt/findings/" + f.finding_id + "/remove", { reason: r }, "Removed"); }); } })]));
       c.appendChild(card);
     });
@@ -914,7 +968,7 @@
       isra ? null : field("Cover short name", shortn),
       h("div", { class: "row", style: "margin-top:8px" }, h("button", { class: "btn primary", text: "Save", onclick: function () {
         var ch = { report_date: date.value || null, doc_reference: ref.value.trim() || null }; if (!isra) ch.report_title_short = shortn.value.trim() || null;
-        openModal("Save document control", [reasonField()], function () { return post("/metadata", { changes: ch, reason: reasonVal() }, "Saved"); });
+        post("/metadata", { changes: ch }, "Saved").catch(function (e) { toast(e.message, true); });
       } }))));
 
     var histCols = isra ? [["date", "Date", "date"], ["version", "Version"], ["description", "Description"], ["author", "Author"], ["reviewer", "Reviewer"]]
@@ -935,7 +989,7 @@
         h("td", { class: "small muted", text: rec.recorded_by ? rec.recorded_by + " · " + when(rec.recorded_at) : "" })));
     });
     c.appendChild(h("div", { class: "card" }, h("h2", { text: "Stakeholder signoffs" }), t, h("div", { class: "row", style: "margin-top:8px" }, h("button", { class: "btn primary", text: "Save signoffs", onclick: function () {
-      openModal("Save signoffs", [reasonField()], function () { return post("/metadata", { changes: { signoffs: so }, reason: reasonVal() }, "Saved"); });
+      post("/metadata", { changes: { signoffs: so } }, "Saved").catch(function (e) { toast(e.message, true); });
     } }))));
 
     if (isra) {
@@ -947,7 +1001,7 @@
           h("td", null, h("input", { type: "text", value: q.note || "", oninput: function (e) { q.note = e.target.value; } })), h("td", { class: "small muted", text: q.reviewer ? q.reviewer + " · " + when(q.at) : "" })));
       });
       c.appendChild(h("div", { class: "card" }, h("h2", { text: "ISRA report QA checklist" }), qt, h("div", { class: "row", style: "margin-top:8px" }, h("button", { class: "btn primary", text: "Save QA", onclick: function () {
-        openModal("Save QA checklist", [reasonField()], function () { return post("/metadata", { changes: { qa: qa }, reason: reasonVal() }, "Saved"); });
+        post("/metadata", { changes: { qa: qa } }, "Saved").catch(function (e) { toast(e.message, true); });
       } }))));
     }
   }
@@ -971,7 +1025,7 @@
     return h("div", { class: "card" }, h("h2", { text: title }), hint ? h("p", { class: "muted small", text: hint }) : null, box,
       h("div", { class: "row", style: "margin-top:8px" }, h("button", { class: "btn", text: "+ Row", onclick: function () { rows.push({}); draw(); } }),
         h("button", { class: "btn primary", text: "Save " + title.toLowerCase(), onclick: function () {
-          var ch = {}; ch[key] = rows; openModal("Save " + title.toLowerCase(), [reasonField()], function () { return post("/metadata", { changes: ch, reason: reasonVal() }, "Saved"); });
+          var ch = {}; ch[key] = rows; post("/metadata", { changes: ch }, "Saved").catch(function (e) { toast(e.message, true); });
         } })));
   }
 
@@ -1116,7 +1170,7 @@
   // administration
   // ---------------------------------------------------------------------------
   function renderAdmin(v) {
-    v.appendChild(h("h1", { text: "Administration" }));
+    v.appendChild(h("h1", { text: "Diagnostics" }));
     var tbox = h("div", { class: "card" }, h("h2", { text: "Approved Word templates" }), h("p", { class: "muted", text: "Loading…" }));
     v.appendChild(tbox);
     var lbox = h("div", { class: "card" }, h("h2", { text: "LLM connection" }), h("p", { class: "muted", text: "Sends one tiny test prompt (no documents) to the configured model and lists the LLM ids this project can use." }));
@@ -1215,7 +1269,8 @@
       return api("GET", "/api/meta").then(function (meta) { return [me, meta]; });
     }).then(function (r) {
       S.me = r[0]; S.meta = r[1];
-      $("user-badge").textContent = S.me.user + (S.me.admin ? " · admin" : "");
+      $("user-badge").textContent = S.me.user;
+      if (/admin/.test(location.search + location.hash)) { var ab = document.querySelector('[data-view="admin"]'); if (ab) ab.hidden = false; }
       render();
     }).catch(function (e) { clear($("view")).appendChild(h("div", { class: "card error", text: "Backend not reachable: " + e.message })); });
   }

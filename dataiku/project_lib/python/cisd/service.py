@@ -12,7 +12,7 @@ import traceback
 import uuid
 
 from . import ingest
-from .config import ISRA_DOC_ROLES, PT_DOC_ROLES, RULESET_VERSION
+from .config import ISRA_DOC_ROLES, PT_DOC_ROLES, RULESET_VERSION, SETTINGS
 from .storage import assessment_lock, find_template, get_store
 from .util import new_id, now_iso, seq_id, sha256
 
@@ -68,6 +68,8 @@ def audit(st, actor, action, target=None, old=None, new=None, reason=None, evide
 
 def check_access(st, actor):
     acc = st.get("access", {})
+    if SETTINGS.get("open_access"):
+        return True
     if actor in ADMIN_USERS or actor == acc.get("owner") or actor in acc.get("members", []):
         return True
     raise ServiceError("You are not authorised for this assessment", 403)
@@ -126,7 +128,7 @@ def create_assessment(kind, name, actor, members=None):
 def update_access(aid, actor, members):
     with assessment_lock(aid):
         st = load_state(aid, actor)
-        if actor != st["access"]["owner"] and actor not in ADMIN_USERS:
+        if not SETTINGS.get("open_access") and actor != st["access"]["owner"] and actor not in ADMIN_USERS:
             raise ServiceError("Only the owner can change access", 403)
         old = list(st["access"]["members"])
         st["access"]["members"] = [m.strip() for m in members if m.strip()]
@@ -389,7 +391,6 @@ def export_report(aid, actor, mode):
         raise ServiceError("mode must be draft or reviewed")
     with assessment_lock(aid):
         st = load_state(aid, actor)
-        from .config import SETTINGS
         key = "isra_template_path" if st["type"] == "isra" else "pt_template_path"
         if not find_template(st["type"]):
             raise ServiceError(
@@ -430,7 +431,6 @@ def get_report(aid, actor, report_id):
 
 
 def template_status():
-    from .config import SETTINGS
     return {"isra": bool(find_template("isra")), "pt": bool(find_template("pt")),
             "isra_file": find_template("isra"), "pt_file": find_template("pt")}
 

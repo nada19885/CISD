@@ -99,10 +99,16 @@ r = upload(aid, [(SAMPLES["isra_business_questionnaire.docx"], "business_questio
 check(all(x["ok"] for x in r["results"]) and len(r["state"]["documents"]) == 2, "both questionnaires uploaded in one request")
 dup = upload(aid, [(SAMPLES["isra_business_questionnaire.docx"], "business_questionnaire")])
 check(not dup["results"][0]["ok"], "duplicate upload rejected per file")
+from cisd.config import SETTINGS  # noqa: E402
+check(SETTINGS["open_access"] is True, "test phase: open access is on by default")
+api("GET", f"/api/assessments/{aid}", user="outsider")
+check(True, "open access: any signed-in user can open the assessment")
+SETTINGS["open_access"] = False  # production behaviour
 api("GET", f"/api/assessments/{aid}", user="outsider", expect=403)
-check(True, "non-member gets 403")
+check(True, "production mode: non-member gets 403")
 api("GET", f"/api/assessments/{aid}", user="reviewer1")
-check(True, "member can open the assessment")
+check(True, "production mode: member can open the assessment")
+SETTINGS["open_access"] = True
 
 st = run_job(aid, "full")
 check(len(st["facts"]) > 40, f"facts extracted from both documents ({len(st['facts'])})")
@@ -139,8 +145,8 @@ for f in st["findings"]:
         if not f.get("risk_area"):
             api("POST", f"/api/assessments/{aid}/isra/findings/{f['finding_id']}",
                 json={"changes": {"risk_area": "Access Control"}, "reason": "Analyst set risk area."})
-        api("POST", f"/api/assessments/{aid}/isra/findings/{f['finding_id']}/review",
-            json={"decision": "approved", "reason": "Reviewed (test)."})
+        # no reason given: reasons are optional
+        api("POST", f"/api/assessments/{aid}/isra/findings/{f['finding_id']}/review", json={"decision": "approved"})
 from cisd.isra.catalogue import QA_ITEMS  # noqa: E402
 api("POST", f"/api/assessments/{aid}/metadata", json={"changes": {
     "report_date": "2026-12-12", "doc_reference": "BSF/ISMS/RA/2026/0001",
