@@ -285,7 +285,7 @@ upload tester documents ─▶ [1] Extract facts ─▶ build CANDIDATES ─▶ 
 | 1 Extract | `pipelines.pt_extract` | LLM 1 | Same extraction with a PT prompt. Fact types: `finding`, `raw_alert`, `test_observation`, `rating`, `history`, `tool`, `application_scope`, … |
 | Candidates | `pt.pipeline.build_candidates` | No | Facts are grouped by finding name. **Only facts whose document role is `testing_results` or `tester_notes` count** (`PT_FINDING_SOURCE_ROLES`). Questionnaires, scope documents and catalogue entries can never create a candidate. Possible duplicates are *flagged*, never merged. Original tester ratings are collected. |
 | Manual entry | `pt.pipeline.add_manual_candidate` | No | The tester types a finding; it is stored as a tester-origin fact so it stays traceable. |
-| Confirm / reject | `pt.pipeline.confirm_candidate` / `reject_candidate` | No | Confirming requires evidence and a verification note, and creates a **PT finding** that keeps the tester's own ratings. Rejected candidates never appear in the report. |
+| Confirm / reject | `pt.pipeline.confirm_candidate` / `reject_candidate` | No | Confirming needs no note (a note and affected target are optional); it creates a **PT finding** that keeps the tester's own ratings. Rejected candidates never appear in the report. |
 | 2 Scope & tools | `pt.pipeline.answer_scope` | LLM 2 | Fills the nine scope fields (name, test URL, mode, access, type, scope, duration, IP, environment) from evidence; each is `supported`/`unknown`/`conflict`. Tools are listed only if cited and are `proposed` until the tester confirms. |
 | 3 Draft | `pt.pipeline.draft_finding` | LLM 2 | For each confirmed finding drafts description, impact statement, OWASP code, recommendation, and *proposes* only the **missing** ratings. Tester ratings and analyst-edited fields are never overwritten. |
 | Approve | `edits.pt_review_finding` | No | Approval needs description, impact statement, recommendation, severity, impact, likelihood, risk area, New/Existing and OWASP. Approving also accepts any AI-proposed rating (`llm2_proposal` → `accepted`). |
@@ -348,11 +348,11 @@ No functions. Holds constants (change values here, and bump `RULESET_VERSION`, i
 | Function | What it does |
 |---|---|
 | `set_backend(fn)` | Replaces the real call with `fn(system, user) -> text` (mock LLM, tests). |
-| `resolve_llm_id(project)` | Which model to use: env `CISD_LLM_ID` > project variable `cisd_llm_id` > `SETTINGS["llm_id"]` (cached 30 s). |
-| `_dataiku_complete(system, user)` | The real call: `project.get_llm(id).new_completion()`, add system + user messages, `execute()`. Raises with a readable reason if unsuccessful. Optional temperature only if configured. |
+| `resolve_llm_id(project, kind)` | Which model to use. `kind` is `"generation"` (env `CISD_LLM_ID` > project variable `cisd_llm_id` > `SETTINGS["llm_id"]`) or `"multimodal"` (env `CISD_MULTIMODAL_LLM_ID` > project variable `cisd_multimodal_llm_id` > `SETTINGS["multimodal_llm_id"]`). Cached 30 s per kind. |
+| `_dataiku_complete(system, user, kind)` | The real call: `project.get_llm(id).new_completion()`, add system + user messages, `execute()`. Raises with a readable reason if unsuccessful. Optional temperature only if configured. |
 | `describe_failure(resp)` | Short, content-free reason for a failed response (never includes prompts or answers). |
-| `diagnose()` | Connection test: one tiny call + the list of LLM ids the project can use (`/api/llm/test`). |
-| `raw_complete(system, user)` | Calls the backend (mock or real) and strips hidden `<think>` reasoning. |
+| `diagnose()` | Connection test: one tiny call to **each** registered model (`models: [{kind, llm_id, ok, detail}]`) + the list of LLM ids the project can use (`/api/llm/test`). |
+| `raw_complete(system, user, kind)` | Calls the backend (mock or real) and strips hidden `<think>` reasoning. |
 | `extract_json(text)` | Finds the first complete JSON object/array in a reply (handles code fences, text around it, braces inside strings). Raises "unterminated JSON" when the reply was cut off. |
 | `complete_json(task, system, user, validate)` | Prompts the model for JSON, parses it, runs `validate(obj)`, and retries (default 2 retries) feeding the error back. If `validate` accepts a `final` argument it may repair instead of reject on the last attempt. Returns `(obj, meta)`; meta records attempts and errors. Raises `RuntimeError` after the last failure. |
 | `complete_text(task, system, user)` | Free-text call used by the CR/BRD tools. |
@@ -644,8 +644,8 @@ All data from documents or the model is inserted **as text** (never `innerHTML`)
 | **Backend discovery** | `backendFn` (find Dataiku's URL helper lazily), `validPrefix` (reject unfilled `${backendUrlPrefix}`), `backend(path)`, `candidatePrefixes`, `discoverBackend` (probes `/api/me` on candidate prefixes), `waitForBackendHelper`, `boot` |
 | **DOM and formatting** | `h(tag, attrs, ...children)` (element builder), `add`, `$`, `clear`, `fmt`, `fmtItem`, `renderValue` (lists of records → table), `when`, `sevBadge`, `badge`, `toast` |
 | **API** | `api(method, path, body)` (turns an HTML error page into a clear message), `download`, `A(path)` (prefix with the open assessment), `post(path, body, msg)` (POST then apply the returned state) |
-| **Modal** | `openModal`, `closeModal`, `modalSubmit`, `field`, `reasonField` (optional), `reasonVal`, `select`, `confirmReason` |
-| **Views** | `S` (global state), `setView`, `render`, `renderList` (assessment list + create), `openAssessment`, `refresh`, `applyState`, `renderAssessment` (header + tabs), `tabCount`, `editAccess` |
+| **Modal** | `openModal`, `closeModal`, `modalSubmit`, `field`, `select`, `confirmAction` (plain confirm dialog; there is no reason box anywhere) |
+| **Views** | `S` (global state), `setView`, `render`, `renderList` (assessment list + create), `openAssessment`, `refresh`, `applyState`, `renderAssessment` (header + tabs + the bottom *Back / Skip this section / Next* bar; skipped tabs are shown greyed, in the browser only), `goTab`, `tabCount`, `editAccess` |
 | **Evidence panel** | `evBtn` (the "i" button), `openPanel`, `closePanel`, `showEvidence` |
 | **Documents tab** | `tabDocuments` (multi-file upload with a role per file, role change, remove, view parsed blocks), `roleLabel`, `showBlocks` |
 | **Processing tab** | `ISRA_STAGES`, `PT_STAGES`, `stageName`, `stageSummary` (plain-language result), `tabPipeline` (steps table), `factTable`, `startJob`, `pollJob` |
@@ -754,7 +754,8 @@ reported: the PT introduction refers to "section 3" while the methodology is Sec
 
 | Key | Default | Meaning |
 |---|---|---|
-| `llm_id` | `openai:Marwan_openrouter_personal:qwen/qwen3-32b` | LLM Mesh model id (`openai:<connection>:<model>`). Override with project variable `cisd_llm_id` or env `CISD_LLM_ID`. |
+| `llm_id` | `GENERATION_LLM_ID` = `openai:Nutamix_GPU:qwen3-32b` | Text model used by every stage (`openai:<connection>:<model>`). Override with project variable `cisd_llm_id` or env `CISD_LLM_ID`. |
+| `multimodal_llm_id` | `MULTIMODAL_LLM_ID` = `openai:qwen3-6-35b-a3b-fp8:qwen36-35b-a3b-fp8-1` | Vision model, registered for the future screenshot/OCR step. Not called by any stage yet; only connection-tested. Override with `cisd_multimodal_llm_id` / `CISD_MULTIMODAL_LLM_ID`. |
 | `managed_folder` | `cisd_workbench` | Managed folder (name or id) for all data. |
 | `open_access` | `True` | **Test phase**: every signed-in user sees and edits everything and counts as admin. Set `False` for production. |
 | `isra_template_path`, `pt_template_path` | `templates/TEMPLATE_*.docx` | Where the approved templates are expected (a top-level file with a matching name is also found). |
@@ -778,7 +779,7 @@ drafts one risk per Non-Compliant control), so it **cannot hallucinate** and is 
 
 | Test | Run | Checks |
 |---|---|---|
-| `tests/e2e_local.py [outdir]` | `python tests/e2e_local.py` | 34 checks through the real Flask routes: multi-file upload, duplicate rejection, access modes, ISRA full pipeline, gates, draft/reviewed export, optional reasons, PT (no findings from questionnaires, confirmation, ratings, exports), CR/BRD tools. Needs the templates. |
+| `tests/e2e_local.py [outdir]` | `python tests/e2e_local.py` | 36 checks through the real Flask routes: multi-file upload, duplicate rejection, access modes, ISRA full pipeline, gates, draft/reviewed export, optional reasons, PT (no findings from questionnaires, confirmation, ratings, exports), CR/BRD tools. Needs the templates. |
 | `tests/test_pt_export_modes.py` | `CISD_LOCAL_STORE=$(mktemp -d) python tests/test_pt_export_modes.py` | PT export: reviewed, zero-findings completed/not completed, reviewed filter. |
 | `tests/test_llm_resilience.py` | `python tests/test_llm_resilience.py` | Cut-off JSON, AC02-style decisions, uncited facts, missing answers, batching. |
 | `tests/test_env_compat.py` | in the code env | Library resolution and versions. |
@@ -850,8 +851,9 @@ fingerprints inside `tools/verify_library.py`). `tools/verify_library.py` - past
 - **LLM calls are sequential** - a full ISRA run takes minutes.
 - **Template quirks kept and flagged** (PT "section 3" vs 7; "Critical" vs "Very High").
 - **Catalogue proposals** have no UI button at the moment (routes exist).
-- The `confirm` step in PT still requires a short verification note, and residual risks require mitigation and
-  verification evidence: these are evidence fields, not change reasons.
+- Evidence fields are still required where a record would otherwise have no basis: the evidence note of a manually added
+  ISRA finding, and the mitigation and verification evidence of a residual risk. These are evidence, not change reasons.
+- *Skip this section* only moves to the next tab; it does not mark anything done. The Export tab's gates still list what is missing.
 
 ---
 

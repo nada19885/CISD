@@ -142,7 +142,7 @@
   function download(path) { window.open(backend(path), "_blank"); }
 
   // ---------------------------------------------------------------------------
-  // modal (a reason is optional and goes to the audit trail)
+  // modal (no reason box anywhere; the audit trail records who, what and when)
   // ---------------------------------------------------------------------------
   var modalState = null;
   function openModal(title, content, onSave, saveLabel) {
@@ -151,10 +151,10 @@
     $("modal-error").textContent = "";
     $("modal-ok").textContent = saveLabel || "Save";
     $("modal-ok").disabled = false;
-    $("modal").className = "modal open";
+    $("modal").className = "modal open"; $("modal").setAttribute("aria-hidden", "false");
     modalState = onSave;
   }
-  function closeModal() { $("modal").className = "modal"; modalState = null; }
+  function closeModal() { $("modal").className = "modal"; $("modal").setAttribute("aria-hidden", "true"); modalState = null; }
   function modalSubmit() {
     if (!modalState) return;
     $("modal-ok").disabled = true; $("modal-error").textContent = "";
@@ -163,11 +163,6 @@
     });
   }
   function field(label, input, hint) { return h("div", null, h("label", { class: "f", text: label }), input, hint ? h("div", { class: "hint", text: hint }) : null); }
-  function reasonField() {
-    var r = h("textarea", { id: "m-reason", placeholder: "Optional - recorded in the audit trail" });
-    return field("Reason (optional)", r);
-  }
-  function reasonVal() { var r = $("m-reason"); return r ? r.value.trim() : ""; }
   function select(id, options, val, blank) {
     var s = h("select", { id: id });
     if (blank !== undefined) s.appendChild(h("option", { value: "", text: blank }));
@@ -177,8 +172,9 @@
     });
     return s;
   }
-  function confirmReason(title, text, action, label) {
-    openModal(title, [h("p", { text: text }), reasonField()], function () { return action(reasonVal()); }, label || "Confirm");
+  // A plain "are you sure" dialog (no reason is asked for: the audit trail records who, what and when).
+  function confirmAction(title, text, action, label) {
+    openModal(title, [h("p", { text: text })], function () { return action(); }, label || "Confirm");
   }
 
   // ---------------------------------------------------------------------------
@@ -307,9 +303,13 @@
     }
     Object.keys(st.stale || {}).forEach(function (k) { if (st.stale[k]) v.appendChild(h("div", { class: "stale", text: "⚠ " + st.stale[k] })); });
     var tabs = h("div", { class: "tabs" });
-    (st.type === "isra" ? ISRA_TABS : PT_TABS).forEach(function (t) {
+    var list = st.type === "isra" ? ISRA_TABS : PT_TABS;
+    S.skipped = S.skipped || {};
+    var skipKey = function (t) { return st.assessment_id + ":" + t; };
+    list.forEach(function (t) {
       var cnt = tabCount(t[0]);
-      tabs.appendChild(h("button", { class: S.tab === t[0] ? "active" : "", onclick: function () { S.tab = t[0]; render(); } }, t[1], cnt !== null ? h("span", { class: "count", text: cnt }) : null));
+      var cls = S.tab === t[0] ? "active" : (S.skipped[skipKey(t[0])] ? "skipped" : "");
+      tabs.appendChild(h("button", { class: cls, title: cls === "skipped" ? "Skipped" : "", onclick: function () { goTab(t[0]); } }, t[1], cnt !== null ? h("span", { class: "count", text: cnt }) : null));
     });
     v.appendChild(tabs);
     var c = h("div"); v.appendChild(c);
@@ -317,7 +317,17 @@
       findings: tabFindings, residual: tabResidual, details: tabDetails, export: tabExport, audit: tabAudit,
       candidates: tabCandidates, scope: tabScope, ptfindings: tabPtFindings, images: tabImages }[S.tab];
     (fn || tabDocuments)(c, st);
+    // every section can be skipped (it only moves on; the Export tab still lists anything that is missing)
+    var idx = 0;
+    list.forEach(function (t, i) { if (t[0] === S.tab) idx = i; });
+    v.appendChild(h("div", { class: "skipbar" },
+      idx > 0 ? h("button", { class: "btn", text: "← Back", onclick: function () { goTab(list[idx - 1][0]); } }) : null,
+      h("span", { class: "spacer" }),
+      idx < list.length - 1 ? [
+        h("button", { class: "btn", text: "Skip this section", onclick: function () { S.skipped[skipKey(S.tab)] = true; goTab(list[idx + 1][0]); } }),
+        h("button", { class: "btn primary", text: "Next →", onclick: function () { delete S.skipped[skipKey(S.tab)]; goTab(list[idx + 1][0]); } })] : null));
   }
+  function goTab(t) { S.tab = t; render(); window.scrollTo(0, 0); }
   function tabCount(t) {
     var st = S.st;
     if (t === "documents") return (st.documents || []).filter(function (d) { return !d.removed; }).length;
@@ -406,7 +416,7 @@
         h("td", { class: "small", text: when(d.uploaded_at) + " · " + d.uploaded_by }),
         h("td", null, h("button", { class: "btn small", text: "Content", onclick: function () { showBlocks(d); } }), " ",
           h("button", { class: "btn small danger", text: "Remove", onclick: function () {
-            confirmReason("Remove " + d.filename, "The document and its passages are removed from the evidence set; facts must be re-extracted.", function (r) { return post("/documents/" + d.document_id + "/remove", { reason: r }, "Removed"); }, "Remove");
+            confirmAction("Remove " + d.filename, "The document and its passages are removed from the evidence set; facts must be re-extracted.", function (r) { return post("/documents/" + d.document_id + "/remove", {}, "Removed"); }, "Remove");
           } }))));
     });
     c.appendChild(h("div", { class: "card" }, h("h2", { text: "Evidence set (" + docs.length + ")" }), docs.length ? t : h("p", { class: "muted", text: "No documents uploaded yet." })));
@@ -559,7 +569,7 @@
       h("td", null, ansStatus(a)),
       h("td", { style: "white-space:nowrap" }, a ? evBtn(a.fact_ids, a.evidence_block_ids, label) : null, " ",
         h("button", { class: "btn small", text: "Edit", onclick: function () { editAnswer(qid, label); } }),
-        a && a.overridden ? h("button", { class: "btn small", text: "Revert", onclick: function () { confirmReason("Revert " + qid, "Restore the AI/evidence answer.", function (r) { return post("/isra/answers/" + qid + "/revert", { reason: r }, "Reverted"); }); } }) : null));
+        a && a.overridden ? h("button", { class: "btn small", text: "Revert", onclick: function () { post("/isra/answers/" + qid + "/revert", {}, "Reverted").catch(function (e) { toast(e.message, true); }); } }) : null));
   }
   function editAnswer(qid, label) {
     var a = ans(qid) || {};
@@ -568,11 +578,11 @@
     var status = select("m-status", ["answered", "unknown"], a.status === "unknown" ? "unknown" : "answered");
     var evn = h("textarea", { placeholder: "Which document / meeting / person supports this value?" });
     openModal("Edit " + qid, [h("p", { text: label }), field(complex ? "Value (JSON)" : "Value", input, complex ? "Structured answer - keep the JSON shape." : null),
-      field("Status", status), field("Evidence note", evn), reasonField()], function () {
+      field("Status", status), field("Evidence note", evn)], function () {
       var val = input.value;
       if (complex) { try { val = JSON.parse(val); } catch (e) { throw new Error("Invalid JSON: " + e.message); } }
       if (status.value === "unknown") val = null;
-      return post("/isra/answers/" + qid, { value: val, status: status.value, evidence_note: evn.value, reason: reasonVal() }, "Saved - rules recomputed");
+      return post("/isra/answers/" + qid, { value: val, status: status.value, evidence_note: evn.value }, "Saved - rules recomputed");
     });
   }
 
@@ -616,8 +626,8 @@
   function sectionTitle(sec) { return ((S.meta.isra.control_sections || {})[sec] || {}).title || ""; }
   function decideControl(q, r) {
     var sel = select("m-val", ["Compliant", "Non-Compliant", "NA"], r.source === "llm3_proposal" || r.source === "analyst" ? r.validation : "", "— clear analyst decision (use rules) —");
-    openModal("CISD validation " + q.id, [h("p", { text: q.q }), h("p", { class: "small muted", text: "Rule result: " + (r.validation || "") + " — " + (r.validation_reason || "") }), field("Validation", sel), reasonField()], function () {
-      return post("/isra/controls/" + q.id, { validation: sel.value || null, reason: reasonVal() }, "Control decision recorded");
+    openModal("CISD validation " + q.id, [h("p", { text: q.q }), h("p", { class: "small muted", text: "Rule result: " + (r.validation || "") + " — " + (r.validation_reason || "") }), field("Validation", sel)], function () {
+      return post("/isra/controls/" + q.id, { validation: sel.value || null }, "Control decision recorded");
     });
   }
 
@@ -662,8 +672,8 @@
   }
   function reviewFinding(f, decision) {
     if (decision !== "rejected") return post("/isra/findings/" + f.finding_id + "/review", { decision: decision }, decision === "approved" ? "Approved" : "Returned to review").catch(function (e) { toast(e.message, true); });
-    confirmReason({ approved: "Approve", rejected: "Reject", pending_review: "Return to review" }[decision] + " " + f.finding_id, f.title,
-      function (r) { return post("/isra/findings/" + f.finding_id + "/review", { decision: decision, reason: r }, "Review recorded"); });
+    confirmAction({ approved: "Approve", rejected: "Reject", pending_review: "Return to review" }[decision] + " " + f.finding_id, f.title,
+      function (r) { return post("/isra/findings/" + f.finding_id + "/review", { decision: decision }, "Review recorded"); });
   }
   function editFinding(f) {
     var isNew = !f; f = f || {};
@@ -686,20 +696,19 @@
       field("Risk description", desc), field("Impact statement", ist), field("Recommendation", rec),
       h("div", { class: "grid2" }, field("New / Existing", ne), field("Existing reference", neref))];
     if (isNew) content.push(field("Evidence note (required)", evn));
-    content.push(reasonField());
-    openModal(isNew ? "New analyst finding" : "Edit " + f.finding_id, content, function () {
+        openModal(isNew ? "New analyst finding" : "Edit " + f.finding_id, content, function () {
       var data = { title: title.value, risk_area: area.value || null, impact: imp.value || null, likelihood: lik.value || null,
         impact_reason: ir.value, likelihood_reason: lr.value, description: desc.value, impact_statement: ist.value, recommendation: rec.value,
         related_questions: rel.value.split(",").map(function (x) { return x.trim(); }).filter(Boolean), new_existing: ne.value || null, existing_ref: neref.value || null };
       if (isNew) {
         data.evidence_note = evn.value;
         data.impact = data.impact ? parseInt(data.impact, 10) : null; data.likelihood = data.likelihood ? parseInt(data.likelihood, 10) : null;
-        return post("/isra/findings", { data: data, reason: reasonVal() }, "Finding added");
+        return post("/isra/findings", { data: data }, "Finding added");
       }
       var changes = {};
       Object.keys(data).forEach(function (k) { if (JSON.stringify(data[k]) !== JSON.stringify(f[k] === undefined ? null : f[k]) && !(data[k] === "" && !f[k])) changes[k] = data[k]; });
       if (!Object.keys(changes).length) throw new Error("Nothing changed.");
-      return post("/isra/findings/" + f.finding_id, { changes: changes, reason: reasonVal() }, "Finding updated - review again");
+      return post("/isra/findings/" + f.finding_id, { changes: changes }, "Finding updated - review again");
     });
   }
 
@@ -715,7 +724,7 @@
       c.appendChild(h("div", { class: "card finding" }, h("div", { class: "card-head" }, h("span", { class: "mono", text: r.residual_id }), h("span", { class: "t", text: r.title }), sevBadge(r.severity),
         h("span", { class: "muted", text: "for " + r.finding_id }), h("span", { class: "spacer" }),
         h("button", { class: "btn small", text: "Edit", onclick: function () { editResidual(r); } }),
-        h("button", { class: "btn small danger", text: "Delete", onclick: function () { confirmReason("Delete " + r.residual_id, r.title, function (x) { return post("/isra/residuals/" + r.residual_id + "/delete", { reason: x }, "Deleted"); }); } })),
+        h("button", { class: "btn small danger", text: "Delete", onclick: function () { confirmAction("Delete " + r.residual_id, r.title, function (x) { return post("/isra/residuals/" + r.residual_id + "/delete", {}, "Deleted"); }); } })),
         h("div", { class: "body" }, h("div", { class: "k", text: "Mitigation" }), h("div", { text: r.mitigation }), h("div", { class: "k", text: "Verification evidence" }), h("div", { text: r.verification_evidence }),
           h("div", { class: "k", text: "Description" }), h("div", { text: r.description || "—" }), h("div", { class: "k", text: "Comment" }), h("div", { text: r.comment || "—" }))));
     });
@@ -731,8 +740,8 @@
     var mit = h("textarea", { value: r.mitigation || "" }), ver = h("textarea", { value: r.verification_evidence || "" }), com = h("input", { type: "text", value: r.comment || "" });
     openModal(r.residual_id ? "Edit " + r.residual_id : "New residual risk", [field("Original finding", fsel), field("Residual risk title", t),
       h("div", { class: "grid2" }, field("Risk area", area), field("Comment", com)), h("div", { class: "grid2" }, field("Impact", imp), field("Likelihood", lik)),
-      field("Implemented mitigation (required)", mit), field("Verification evidence (required)", ver), field("Description", d), field("Impact statement", is), field("Recommendation", rec), reasonField()], function () {
-      return post("/isra/residuals", { reason: reasonVal(), data: { residual_id: r.residual_id, finding_id: fsel.value, title: t.value, risk_area: area.value, impact: imp.value, likelihood: lik.value,
+      field("Implemented mitigation (required)", mit), field("Verification evidence (required)", ver), field("Description", d), field("Impact statement", is), field("Recommendation", rec)], function () {
+      return post("/isra/residuals", { data: { residual_id: r.residual_id, finding_id: fsel.value, title: t.value, risk_area: area.value, impact: imp.value, likelihood: lik.value,
         description: d.value, impact_statement: is.value, recommendation: rec.value, mitigation: mit.value, verification_evidence: ver.value, comment: com.value } }, "Residual risk saved");
     });
   }
@@ -743,7 +752,7 @@
   function tabCandidates(c, st) {
     var P = S.meta.pt;
     c.appendChild(h("div", { class: "card" }, h("p", null, h("strong", { text: "Only the tester decides what is a finding. " }),
-      "Candidates come only from documents marked as testing results / tester notes, or from manual tester entry. Questionnaires and catalogue entries are never findings. Confirm (with a verification note) or reject each candidate.")));
+      "Candidates come only from documents marked as testing results / tester notes, or from manual tester entry. Questionnaires and catalogue entries are never findings. Confirm or reject each candidate (a note is optional).")));
     var name = h("input", { type: "text", placeholder: "Vulnerability name as reported by the tester" });
     var obs = h("textarea", { placeholder: "What was actually observed during testing (target, conditions, measured values)" });
     var sev = select("mc-s", P.severities, "", "— not provided —"), imp = select("mc-i", P.impacts, "", "— not provided —"), lik = select("mc-l", P.likelihoods, "", "— not provided —");
@@ -768,16 +777,16 @@
         h("td", { style: "white-space:nowrap" }, evBtn(k.fact_ids, [], k.name), " ",
           k.decision === "pending" ? h("button", { class: "btn small primary", text: "Confirm", onclick: function () { confirmCandidate(k); } }) : null,
           k.decision === "pending" ? h("button", { class: "btn small danger", text: "Reject", onclick: function () {
-            confirmReason("Reject " + k.name, "Rejected candidates stay out of the report.", function (x) { return post("/pt/candidates/" + k.candidate_id + "/reject", { reason: x }, "Rejected"); }, "Reject");
+            confirmAction("Reject " + k.name, "Rejected candidates stay out of the report.", function (x) { return post("/pt/candidates/" + k.candidate_id + "/reject", {}, "Rejected"); }, "Reject");
           } }) : null)));
     });
     c.appendChild(h("div", { class: "card" }, t));
   }
   function confirmCandidate(k) {
-    var note = h("textarea", { placeholder: "What did you verify? (e.g. reproduced in UAT on 3 Dec; screenshot IMG004)" });
+    var note = h("textarea", { placeholder: "Optional - e.g. reproduced in UAT on 3 Dec; screenshot IMG004" });
     var scope = h("input", { type: "text", placeholder: "Affected target / module (optional)" });
     openModal("Confirm finding: " + k.name, [h("p", { class: "muted", text: k.kind === "raw_alert" ? "This is a raw tool alert: confirm only if you verified it manually." : "Tester-reported finding." }),
-      field("Verification note (required)", note), field("Scope note", scope)], function () {
+      field("Note (optional)", note), field("Affected target (optional)", scope)], function () {
       return post("/pt/candidates/" + k.candidate_id + "/confirm", { note: note.value, scope_note: scope.value }, "Confirmed - draft it on the Processing tab");
     }, "Confirm");
   }
@@ -834,8 +843,8 @@
       var ta = h("textarea", { value: s.value === null || s.value === undefined ? "" : (typeof s.value === "object" ? JSON.stringify(s.value) : s.value) });
       input = ta; getter = function () { return ta.value.trim() || null; };
     }
-    openModal("Scope · " + f.label, [h("p", { class: "small muted", text: f.rule }), field("Value", input), reasonField()], function () {
-      return post("/pt/scope/" + f.id, { value: getter(), reason: reasonVal() }, "Scope updated");
+    openModal("Scope · " + f.label, [h("p", { class: "small muted", text: f.rule }), field("Value", input)], function () {
+      return post("/pt/scope/" + f.id, { value: getter() }, "Scope updated");
     });
   }
 
@@ -897,7 +906,7 @@
             idx > 0 ? h("button", { class: "btn small", text: "↑", title: "Move up", onclick: function () { move(live, idx, -1); } }) : null,
             idx >= 0 && idx < live.length - 1 ? h("button", { class: "btn small", text: "↓", title: "Move down", onclick: function () { move(live, idx, 1); } }) : null,
             
-            h("button", { class: "btn small danger", text: "Remove", onclick: function () { confirmReason("Remove " + f.name, "Removed findings are excluded from counts and the report.", function (r) { return post("/pt/findings/" + f.finding_id + "/remove", { reason: r }, "Removed"); }); } })]));
+            h("button", { class: "btn small danger", text: "Remove", onclick: function () { confirmAction("Remove " + f.name, "Removed findings are excluded from counts and the report.", function (r) { return post("/pt/findings/" + f.finding_id + "/remove", {}, "Removed"); }); } })]));
       c.appendChild(card);
     });
   }
@@ -918,7 +927,7 @@
       h("div", { class: "grid2" }, field("Impact", imp), field("Likelihood", lik)),
       h("p", { class: "hint", text: "Severity is a separate tester judgement (not Impact × Likelihood)." }),
       h("div", { class: "grid2" }, field("Risk area", area), field("New / Existing", ne)), field("Existing reference (previous report finding)", ref),
-      field("Description (observed facts only)", desc), field("Impact statement", ist), field("Recommendation", rec), reasonField()], function () {
+      field("Description (observed facts only)", desc), field("Impact statement", ist), field("Recommendation", rec)], function () {
       var cur = { name: f.name, description: (F.description || {}).value || "", impact_statement: (F.impact_statement || {}).value || "", recommendation: (F.recommendation || {}).value || "",
         owasp: (F.owasp || {}).value || "", severity: f.ratings.severity.value || "", impact: f.ratings.impact.value || "", likelihood: f.ratings.likelihood.value || "",
         risk_area: (f.risk_area || {}).value || "", new_existing: (f.new_existing || {}).value || "", existing_ref: (f.new_existing || {}).ref || "" };
@@ -928,7 +937,7 @@
       Object.keys(nv).forEach(function (k) { if (nv[k] !== cur[k]) changes[k] = nv[k] || null; });
       if (changes.existing_ref !== undefined && changes.new_existing === undefined) changes.new_existing = nv.new_existing || null;
       if (!Object.keys(changes).length) throw new Error("Nothing changed.");
-      return post("/pt/findings/" + f.finding_id, { changes: changes, reason: reasonVal() }, "Finding updated");
+      return post("/pt/findings/" + f.finding_id, { changes: changes }, "Finding updated");
     });
   }
 
@@ -1173,14 +1182,16 @@
     v.appendChild(h("h1", { text: "Diagnostics" }));
     var tbox = h("div", { class: "card" }, h("h2", { text: "Approved Word templates" }), h("p", { class: "muted", text: "Loading…" }));
     v.appendChild(tbox);
-    var lbox = h("div", { class: "card" }, h("h2", { text: "LLM connection" }), h("p", { class: "muted", text: "Sends one tiny test prompt (no documents) to the configured model and lists the LLM ids this project can use." }));
+    var lbox = h("div", { class: "card" }, h("h2", { text: "LLM connection" }), h("p", { class: "muted", text: "Sends one tiny test prompt (no documents) to each registered model and lists the LLM ids this project can use." }));
     var lout = h("div");
     lbox.appendChild(h("button", { class: "btn", text: "Test LLM connection", onclick: function (e) {
       var btn = e.target; btn.disabled = true; clear(lout).appendChild(h("p", { class: "muted", text: "Testing…" }));
       api("GET", "/api/llm/test").then(function (r) {
         clear(lout);
-        lout.appendChild(h("p", null, badge(r.ok ? "working" : "FAILED", r.ok ? "ok" : "bad"), " configured llm_id: ", h("span", { class: "mono", text: r.llm_id })));
-        if (r.detail) lout.appendChild(h("p", { class: r.ok ? "small" : "error", text: r.detail }));
+        (r.models || []).forEach(function (m) {
+          lout.appendChild(h("p", null, badge(m.ok ? "working" : "FAILED", m.ok ? "ok" : "bad"), " " + (m.kind === "multimodal" ? "vision model (registered, not used yet): " : "generation model: "), h("span", { class: "mono", text: m.llm_id })));
+          if (m.detail) lout.appendChild(h("p", { class: m.ok ? "small muted" : "error", text: m.detail }));
+        });
         if (r.user_note) lout.appendChild(h("div", { class: "stale", text: r.user_note }));
         if ((r.available || []).length) {
           var t = h("table", { class: "data" }, h("tr", null, h("th", { text: "Available LLM id" }), h("th", { text: "Name" })));
@@ -1243,9 +1254,9 @@
   function approveProposal(p) {
     var entry = { name: p.name, aliases: [], owasp: p.owasp, risk_area: p.risk_area, description_guidance: "", impact_guidance: p.impact_guidance || "", recommendation_guidance: p.recommendation_guidance || "" };
     var ta = h("textarea", { class: "json", value: JSON.stringify(entry, null, 2) });
-    openModal("Approve catalogue entry", [h("p", { class: "flag", text: "Remove application-specific facts, targets, credentials and ratings before approving." }), field("Entry (JSON)", ta), reasonField()], function () {
+    openModal("Approve catalogue entry", [h("p", { class: "flag", text: "Remove application-specific facts, targets, credentials and ratings before approving." }), field("Entry (JSON)", ta)], function () {
       var e; try { e = JSON.parse(ta.value); } catch (x) { throw new Error("Invalid JSON"); }
-      return api("POST", "/api/catalogue/proposals/" + p.proposal_id + "/approve", { entry: e, reason: reasonVal() }).then(function () { toast("Catalogue updated"); setView("admin"); });
+      return api("POST", "/api/catalogue/proposals/" + p.proposal_id + "/approve", { entry: e }).then(function () { toast("Catalogue updated"); setView("admin"); });
     }, "Approve");
   }
 

@@ -28,7 +28,8 @@ PT: upload -> LLM1 facts -> candidates (tester sources only) -> tester confirm/r
    -> tester review & ratings -> gates -> Word export
 ```
 
-The model is called only through the Dataiku **LLM Mesh** (`SETTINGS["llm_id"]`). Document text is passed to the
+The models are called only through the Dataiku **LLM Mesh**: the text model `GENERATION_LLM_ID` does all the work, and the
+vision model `MULTIMODAL_LLM_ID` is registered for the later screenshot/OCR step (it is only connection-tested for now). Document text is passed to the
 model as untrusted evidence: every prompt says so, and every output is validated against the known fact and block ids.
 Model reasoning (`<think>`) is discarded. Request content is never logged.
 
@@ -86,13 +87,16 @@ tests/               e2e_local.py and export tests
    as `templates/TEMPLATE_ISRA.docx` and `templates/TEMPLATE_PT.docx`, or with their original names at the top of the
    folder (e.g. `TEMPLATE_APPLICATION_Information Security Risk Assessment Report_V0.1.docx`): files whose name
    contains "template" and "Information Security Risk Assessment" / "Penetration" are found automatically.
-4. **LLM**: the id has the form `openai:<connection name>:<model>`. Set it in the project variable `cisd_llm_id`
-   (*Project → Variables*, `{"cisd_llm_id": "..."}`) or in `SETTINGS["llm_id"]` in `config.py`. The *Diagnostics* tab (see above) has a *Test LLM connection* button that lists the ids available. The id is shown in
-   *LLM Mesh* and through `project.list_llms()`. The default is the id used by the previous portal.
+4. **LLM**: ids have the form `openai:<connection name>:<model>`. They are the two constants at the top of `config.py`:
+   `GENERATION_LLM_ID = "openai:Nutamix_GPU:qwen3-32b"` and
+   `MULTIMODAL_LLM_ID = "openai:qwen3-6-35b-a3b-fp8:qwen36-35b-a3b-fp8-1"`. To override without editing code set the project
+   variables `cisd_llm_id` / `cisd_multimodal_llm_id` (*Project → Variables*). The *Diagnostics* tab (add `#admin` to the URL) has a
+   *Test LLM connection* button that tests both models and lists the ids the project can use.
 5. **Access (test phase)**: `SETTINGS["open_access"]` is `True`, so every signed-in user can open and edit every
    assessment and there is no Administration page. For production set it to `False`: access is then limited to the
    owner, the members added with the *Access* button, and the logins in `service.ADMIN_USERS`.
-   Change reasons are optional; `edits._need_reason` is the single place to require them again.
+   There is no reason box anywhere in the UI; the audit trail records who, what and when. `edits._need_reason` is the single
+   place to require reasons again. Every assessment tab has a *Skip this section* / *Next →* / *← Back* bar at the bottom.
 6. **Webapp**: create a *Standard webapp* (with a Python backend) and paste:
    * `body.html` → **HTML** tab, `style.css` → **CSS** tab, `app.js` → **JS** tab
    * `backend.py` → **Python** tab, using the code environment from step 1.

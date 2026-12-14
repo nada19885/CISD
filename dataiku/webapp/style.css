@@ -153,3 +153,8 @@ summary.sum-h { cursor: pointer; font-weight: 600; color: var(--teal); }
 table.mini { border-collapse: collapse; font-size: 12px; margin: 2px 0; }
 table.mini th, table.mini td { border: 1px solid var(--line); padding: 2px 8px; text-align: left; vertical-align: top; }
 table.mini th { background: #f1f4f6; color: var(--muted); font-weight: 600; text-transform: capitalize; }
+
+/* section navigation: skip / next */
+.tabs button.skipped { opacity: .55; font-style: italic; }
+.skipbar { position: sticky; bottom: 0; z-index: 5; display: flex; gap: 8px; align-items: center; margin-top: 16px;
+  padding: 10px 0; background: linear-gradient(to top, var(--bg, #f4f6f8) 70%, rgba(244,246,248,0)); }

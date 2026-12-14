@@ -152,13 +152,11 @@ def confirm_candidate(state, candidate_id, actor, note, scope_note=None):
     cand = next(c for c in cands if c["candidate_id"] == candidate_id)
     if not cand.get("fact_ids"):
         raise ValueError("A finding needs testing evidence (document facts or tester entry) before confirmation.")
-    if not note or len(note.strip()) < 3:
-        raise ValueError("Confirmation requires a verification note (what was verified / reference).")
     findings = state["pt"].setdefault("findings", [])
     if any(f["candidate_id"] == candidate_id for f in findings):
         raise ValueError("Candidate already confirmed.")
     cand["decision"] = "confirmed"
-    cand["decided_by"], cand["decided_at"], cand["decision_note"] = actor, now_iso(), note
+    cand["decided_by"], cand["decided_at"], cand["decision_note"] = actor, now_iso(), (note or "").strip() or None
     ratings = {}
     for k, allowed in (("severity", PT_SEVERITIES), ("impact", PT_IMPACTS), ("likelihood", PT_LIKELIHOODS)):
         o = cand.get("original_ratings", {}).get(k)
@@ -172,7 +170,7 @@ def confirm_candidate(state, candidate_id, actor, note, scope_note=None):
     match = retrieve_catalogue(cand["name"])
     f = {"finding_id": seq_id("PT", [x["finding_id"] for x in findings]), "candidate_id": candidate_id,
          "name": cand["name"], "fact_ids": list(cand["fact_ids"]), "verification_status": "confirmed",
-         "confirmation": {"actor": actor, "at": now_iso(), "note": note, "scope": scope_note},
+         "confirmation": {"actor": actor, "at": now_iso(), "note": (note or "").strip() or None, "scope": scope_note},
          "fields": {}, "ratings": ratings,
          "risk_area": {"value": None, "source": None}, "new_existing": {"value": None, "source": None, "ref": None},
          "catalogue_match": {"status": match["status"], "id": match["entry"]["id"] if match["entry"] else None,

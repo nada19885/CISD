@@ -1,5 +1,6 @@
 """
-LLM Mesh adapter: one bank-authorised model, structured JSON output, bounded
+LLM Mesh adapter: bank-authorised models (a text generation model, plus a registered vision model for the later
+image step), structured JSON output, bounded
 retries, no hidden-reasoning capture.
 
 Every prompt carries a `TASK:` line so the local mock can dispatch, and so the
@@ -28,36 +29,44 @@ def set_backend(fn):
     _BACKEND = fn
 
 
-_ID_CACHE = {"at": 0.0, "id": None}
+# which model is used for which purpose: setting key, project variable, environment variable
+_MODELS = {
+    "generation": ("llm_id", "cisd_llm_id", "CISD_LLM_ID"),
+    "multimodal": ("multimodal_llm_id", "cisd_multimodal_llm_id", "CISD_MULTIMODAL_LLM_ID"),
+}
+_ID_CACHE = {}
 
 
-def resolve_llm_id(project=None):
-    """llm id to use: env CISD_LLM_ID > project variable cisd_llm_id > SETTINGS['llm_id'] (cached for 30 s)."""
+def resolve_llm_id(project=None, kind="generation"):
+    """LLM id for `kind` ('generation' text model, 'multimodal' vision model):
+    env var > project variable > SETTINGS (cached for 30 s)."""
     import os
     import time
-    if os.environ.get("CISD_LLM_ID"):
-        return os.environ["CISD_LLM_ID"]
-    if _ID_CACHE["id"] and time.time() - _ID_CACHE["at"] < 30:
-        return _ID_CACHE["id"]
-    llm_id = SETTINGS["llm_id"]
+    key, var, env = _MODELS[kind]
+    if os.environ.get(env):
+        return os.environ[env]
+    hit = _ID_CACHE.get(kind)
+    if hit and time.time() - hit[0] < 30:
+        return hit[1]
+    llm_id = SETTINGS[key]
     try:
         if project is None:
             import dataiku
             project = dataiku.api_client().get_default_project()
-        v = (project.get_variables().get("standard") or {}).get("cisd_llm_id")
+        v = (project.get_variables().get("standard") or {}).get(var)
         if v and str(v).strip():
             llm_id = str(v).strip()
     except Exception:  # noqa: BLE001 - not inside Dataiku / variables unavailable
         pass
-    _ID_CACHE.update(at=time.time(), id=llm_id)
+    _ID_CACHE[kind] = (time.time(), llm_id)
     return llm_id
 
 
-def _dataiku_complete(system_prompt, user_prompt):
+def _dataiku_complete(system_prompt, user_prompt, kind="generation"):
     import dataiku
     client = dataiku.api_client()
     project = client.get_default_project()
-    llm = project.get_llm(resolve_llm_id(project))
+    llm = project.get_llm(resolve_llm_id(project, kind))
     completion = llm.new_completion()
     if SETTINGS.get("llm_temperature") is not None:
         try:
@@ -84,10 +93,13 @@ def describe_failure(resp):
 
 
 def diagnose():
-    """Connection test for the Administration page: one tiny call + the LLM ids this project can see."""
-    out = {"llm_id": resolve_llm_id() if _BACKEND is None else SETTINGS["llm_id"], "ok": False, "detail": None, "available": [], "user_note": None}
+    """Connection test for the diagnostics page: one tiny call to each registered model + the LLM ids this project can see."""
+    out = {"ok": False, "detail": None, "available": [], "user_note": None, "models": []}
     if _BACKEND is not None:
-        out.update(ok=True, detail="mock backend (local development)")
+        for kind in _MODELS:
+            out["models"].append({"kind": kind, "llm_id": SETTINGS[_MODELS[kind][0]], "ok": True,
+                                  "detail": "mock backend (local development)"})
+        out.update(ok=True, llm_id=SETTINGS["llm_id"], detail="mock backend (local development)")
         return out
     try:
         import dataiku
@@ -102,23 +114,30 @@ def diagnose():
     except Exception as e:  # noqa: BLE001
         out["detail"] = "Dataiku API not available: " + str(e)[:300]
         return out
-    try:
-        text = _dataiku_complete("You are a connectivity test.", "Reply with the single word OK.")
-        out.update(ok=True, detail="Model answered (" + str(len(text or "")) + " characters).")
-    except Exception as e:  # noqa: BLE001
-        out["detail"] = str(e)[:500]
     ids = [x["id"] for x in out["available"]]
-    if ids and out["llm_id"] not in ids:
-        out["user_note"] = ("The configured LLM id is NOT in the list of LLMs available to this project/user. Set the project "
-                            "variable cisd_llm_id (Project > Variables: {\"cisd_llm_id\": \"<id from the list>\"}) or edit "
-                            "SETTINGS['llm_id'] in config.py.")
+    notes = []
+    for kind in _MODELS:
+        m = {"kind": kind, "llm_id": resolve_llm_id(kind=kind), "ok": False, "detail": None}
+        try:
+            text = _dataiku_complete("You are a connectivity test.", "Reply with the single word OK.", kind)
+            m.update(ok=True, detail="Model answered (" + str(len(text or "")) + " characters).")
+        except Exception as e:  # noqa: BLE001
+            m["detail"] = str(e)[:500]
+        if ids and m["llm_id"] not in ids:
+            notes.append(f"The {kind} LLM id '{m['llm_id']}' is NOT in the list of LLMs available to this project/user. "
+                         f"Set the project variable {_MODELS[kind][1]} (Project > Variables) or edit config.py.")
+        out["models"].append(m)
+    gen = out["models"][0]
+    out.update(llm_id=gen["llm_id"], ok=gen["ok"], detail=gen["detail"])  # the generation model decides overall health
+    if notes:
+        out["user_note"] = " ".join(notes)
     return out
 
 
-def raw_complete(system_prompt, user_prompt):
+def raw_complete(system_prompt, user_prompt, kind="generation"):
     if _BACKEND is not None:
         return _BACKEND(system_prompt, user_prompt)
-    return _dataiku_complete(system_prompt, user_prompt)
+    return _dataiku_complete(system_prompt, user_prompt, kind)
 
 
 _THINK = re.compile(r"<think>.*?</think>", re.S | re.I)

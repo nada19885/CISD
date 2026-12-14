@@ -97,7 +97,7 @@ def _file(data, filename, mimetype=None, inline=False):
 def me():
     u = actor()
     return jsonify({"user": u, "admin": is_admin(u), "open_access": bool(SETTINGS.get("open_access")),
-                    "llm_id": SETTINGS["llm_id"]})  # effective id: /api/llm/test
+                    "llm_id": SETTINGS["llm_id"], "multimodal_llm_id": SETTINGS["multimodal_llm_id"]})  # effective id: /api/llm/test
 
 
 @app.route("/api/environment")

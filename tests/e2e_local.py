@@ -193,10 +193,14 @@ api("POST", f"/api/assessments/{pid}/pt/candidates", json={"name": "Clickjacking
                                                             "observation": "Login page can be framed.", "ratings": {"severity": "Low"}})
 st = api("GET", f"/api/assessments/{pid}")["state"]
 manual = next(c for c in st["pt"]["candidates"] if c["source"] == "manual")
-api("POST", f"/api/assessments/{pid}/pt/candidates/{manual['candidate_id']}/confirm", json={"note": "Tester entry."})
+api("POST", f"/api/assessments/{pid}/pt/candidates/{manual['candidate_id']}/confirm", json={})   # no note: it is optional
 st = run_job(pid, "draft_all")
 fs = st["pt"]["findings"]
 check(len(fs) == 4, f"4 confirmed findings ({len(fs)})")
+dg = api("GET", "/api/llm/test")
+check({m["kind"] for m in dg.get("models", [])} == {"generation", "multimodal"} and all(m["ok"] for m in dg["models"]),
+      "LLM test covers both the generation and the multimodal model")
+check(api("GET", "/api/me")["multimodal_llm_id"].startswith("openai:"), "both model ids are registered")
 wp = next(f for f in fs if f["name"].startswith("Weak password"))
 check(wp["ratings"]["severity"]["value"] == "High" and wp["ratings"]["severity"]["source"] == "tester", "tester severity preserved")
 se = next(f for f in fs if f["name"].startswith("Session"))

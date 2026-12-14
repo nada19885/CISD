@@ -17,11 +17,22 @@ RULESET_VERSION = "ISRA-PT-RULES-0.1"
 # ---------------------------------------------------------------------------
 # Platform settings (edit for your Dataiku instance)
 # ---------------------------------------------------------------------------
+# ---------------------------------------------------------------------------
+# LLM & VLM model registration (Dataiku LLM Mesh ids: openai:<connection name>:<model id>)
+# ---------------------------------------------------------------------------
+# Text generation: every current stage (fact extraction, question answering, risk assessment, PT drafting,
+# CR summary, BRD gap) uses this model.
+GENERATION_LLM_ID = "openai:Nutamix_GPU:qwen3-32b"
+# Multimodal (vision) model: registered for the later image/OCR step. Nothing calls it yet, because images are
+# stored but not read; it is only connectivity-tested on the diagnostics page.
+MULTIMODAL_LLM_ID = "openai:qwen3-6-35b-a3b-fp8:qwen36-35b-a3b-fp8-1"
+
 SETTINGS = {
-    # LLM Mesh model id (Dataiku > LLM Mesh). Must be a bank-authorised model.
-    # Format: openai:<connection name>:<model id>. Can be overridden without code changes by a Dataiku project
-    # variable "cisd_llm_id" (Project > Variables, "standard" JSON) or the env var CISD_LLM_ID.
-    "llm_id": "openai:Marwan_openrouter_personal:qwen/qwen3-32b",
+    # Both can be overridden without code changes by Dataiku project variables "cisd_llm_id" /
+    # "cisd_multimodal_llm_id" (Project > Variables, "standard" JSON) or the env vars CISD_LLM_ID /
+    # CISD_MULTIMODAL_LLM_ID.
+    "llm_id": GENERATION_LLM_ID,
+    "multimodal_llm_id": MULTIMODAL_LLM_ID,
     # Managed folder (id or name) used for originals, state, templates and exports.
     "managed_folder": "cisd_workbench",
     # TEST PHASE: every signed-in user can open and edit every assessment and is treated as an administrator.
