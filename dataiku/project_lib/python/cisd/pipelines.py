@@ -5,25 +5,32 @@ ISRA:  ocr -> extract -> answer -> rules -> assess     ("full" runs all five)
 PT:    ocr -> extract (+candidates) | scope | draft     ("prepare" = ocr + extract, "draft_all" = scope + draft)
 `ocr` only reads what has not been read yet, so re-running it is cheap.
 """
+import logging
+import time
+
 from .facts import extract_facts
 from .service import ServiceError, audit, load_blocks, load_state, record_stage, save_blocks, save_state
 from .storage import assessment_lock
 from .util import now_iso
 
 
+log = logging.getLogger("cisd.jobs")
+
+
 def run(kind, aid, actor, stage, progress, **kw):
     if kind == "isra":
-        stages = {"full": ["ocr", "extract", "answer", "rules", "assess"], "ocr": ["ocr"], "extract": ["extract"], "answer": ["answer"],
-                  "rules": ["rules"], "assess": ["assess"], "reassess": ["reassess"]}[stage]
-        for s in stages:
-            progress(f"{s}...")
-            ISRA_STAGES[s](aid, actor, progress, **kw)
+        steps = {"full": ["ocr", "extract", "answer", "rules", "assess"], "ocr": ["ocr"], "extract": ["extract"], "answer": ["answer"],
+                 "rules": ["rules"], "assess": ["assess"], "reassess": ["reassess"]}[stage]
+        table = ISRA_STAGES
     else:
-        stages = {"prepare": ["ocr", "extract"], "ocr": ["ocr"], "extract": ["extract"], "candidates": ["candidates"], "scope": ["scope"],
-                  "draft": ["draft"], "draft_all": ["scope", "draft"]}[stage]
-        for s in stages:
-            progress(f"{s}...")
-            PT_STAGES[s](aid, actor, progress, **kw)
+        steps = {"prepare": ["ocr", "extract"], "ocr": ["ocr"], "extract": ["extract"], "candidates": ["candidates"], "scope": ["scope"],
+                 "draft": ["draft"], "draft_all": ["scope", "draft"]}[stage]
+        table = PT_STAGES
+    for s in steps:
+        progress(f"{s}...")
+        t0 = time.time()
+        table[s](aid, actor, progress, **kw)
+        log.info("Assessment %s: step '%s' done in %.1f s", aid, s, time.time() - t0)
 
 
 # ---------------------------------------------------------------------------
@@ -67,6 +74,9 @@ def run_ocr(aid, actor, progress, **kw):
         else:
             st["stale"].pop("ocr", None)
         record_stage(st, "ocr", "done", meta=summary)
+        log.info("OCR: %s scanned page(s) and %s image(s) read, %s without text, %s failed, %s pending, %s duplicate(s), "
+                 "%s skipped", summary["pages_read"], summary["images_read"], summary["no_text"], summary["failed"],
+                 summary["pending"], summary["duplicates"], summary["skipped"])
         audit(st, actor, "run_stage", "ocr", None, {k: summary[k] for k in ("pages_read", "images_read", "no_text", "failed",
                                                                             "skipped", "duplicates", "pending", "new_blocks")})
         save_state(st)
@@ -75,8 +85,15 @@ def run_ocr(aid, actor, progress, **kw):
 def _extract(aid, actor, progress, kind):
     st = load_state(aid)
     blocks = load_blocks(aid)
-    if not blocks:
-        raise ServiceError("No readable content: upload documents first.")
+    if not any(b["kind"] != "pdf_page_unreadable" for b in blocks):
+        live = [d for d in st["documents"] if not d.get("removed")]
+        if not live:
+            raise ServiceError("No documents: upload documents first.")
+        if st.get("assets") or blocks:
+            raise ServiceError("Nothing readable yet: the documents contain only images or scanned pages, and OCR has not "
+                               "read any text from them. " + (st["stale"].get("ocr") or
+                               "Run 'Read images (OCR)' and check its result on the Processing tab."))
+        raise ServiceError("No readable content in the uploaded documents (see the Documents tab for parse issues).")
     manual = [dict(f) for f in st["facts"] if str(f.get("origin", "")).startswith("manual") or f["fact_id"] in _protected_fact_ids(st)]
     facts, conflicts, meta = extract_facts(st, blocks, kind, keep=manual,
                                            on_progress=lambda i, n: progress(f"extract: chunk {i}/{n}"))

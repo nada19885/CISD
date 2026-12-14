@@ -98,33 +98,65 @@ class LocalStore(BaseStore):
             os.remove(self._p(path))
 
 
+class StorageError(Exception):
+    """A storage problem the user can fix (shown as is in the UI)."""
+
+
 class DataikuFolderStore(BaseStore):
     """Managed folder backed store (dataiku.Folder)."""
 
     def __init__(self, folder_ref):
         import dataiku  # only available inside DSS
+        self.ref = folder_ref
         self.folder = dataiku.Folder(folder_ref)
+
+    def _fail(self, e):
+        """Turns 'folder not found' into an actionable message; other errors are raised unchanged."""
+        msg = str(e)
+        if "not found" in msg.lower() and "folder" in msg.lower():
+            try:
+                import dataiku
+                project = dataiku.default_project_key()
+            except Exception:  # noqa: BLE001
+                project = "this project"
+            raise StorageError(
+                f"The managed folder '{self.ref}' does not exist in Dataiku project {project}. Create a managed folder "
+                f"named '{self.ref}' in this project (Flow > + Dataset > Folder) and upload the two approved Word "
+                f"templates into it, or set SETTINGS['managed_folder'] in config.py to the folder's name or id.") from None
+        raise e
 
     @staticmethod
     def _norm(path):
         return "/" + path.lstrip("/")
 
     def read_bytes(self, path):
-        with self.folder.get_download_stream(self._norm(path)) as s:
-            return s.read()
+        try:
+            with self.folder.get_download_stream(self._norm(path)) as s:
+                return s.read()
+        except Exception as e:  # noqa: BLE001
+            self._fail(e)
 
     def write_bytes(self, path, data):
-        self.folder.upload_stream(self._norm(path), io.BytesIO(data))
+        try:
+            self.folder.upload_stream(self._norm(path), io.BytesIO(data))
+        except Exception as e:  # noqa: BLE001
+            self._fail(e)
 
     def exists(self, path):
         try:
             return self.folder.get_path_details(self._norm(path)).get("exists", False)
-        except Exception:
-            return self._norm(path) in set(self.folder.list_paths_in_partition())
+        except Exception:  # noqa: BLE001
+            return self._norm(path) in set(self._paths())
+
+    def _paths(self):
+        try:
+            return self.folder.list_paths_in_partition()
+        except Exception as e:  # noqa: BLE001
+            self._fail(e)
 
     def list(self, prefix=""):
         p = self._norm(prefix) if prefix else "/"
-        return sorted(x.lstrip("/") for x in self.folder.list_paths_in_partition() if x.startswith(p))
+        return sorted(x.lstrip("/") for x in self._paths() if x.startswith(p))
 
     def delete(self, path):
         try:

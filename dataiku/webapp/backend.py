@@ -19,7 +19,7 @@ except NameError:  # local development
     from flask import Flask
     app = Flask(__name__)
 
-from cisd import edits, service, tools  # noqa: E402
+from cisd import edits, service, storage, tools  # noqa: E402
 from cisd.config import (IMPACT_LABELS, ISRA_DOC_ROLES, ISRA_RISK_AREAS, LIKELIHOOD_LABELS,  # noqa: E402
                          OWASP_2021, PT_DOC_ROLES, PT_IMPACTS, PT_LIKELIHOODS, PT_SEVERITIES, SETTINGS)
 from cisd.isra.catalogue import (APP_FIELDS, CONTROL_SECTIONS, CONTROLS, PROCESS_MATRIX_COLUMNS,  # noqa: E402
@@ -58,6 +58,12 @@ def _service_error(e):
 @app.errorhandler(tools.ToolError)
 def _tool_error(e):
     return jsonify({"error": str(e)}), 400
+
+
+@app.errorhandler(storage.StorageError)
+def _storage_error(e):
+    log.error("Storage: %s", e)
+    return jsonify({"error": str(e)}), 503
 
 
 @app.errorhandler(413)

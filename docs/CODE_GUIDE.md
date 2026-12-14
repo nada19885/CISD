@@ -341,7 +341,7 @@ No functions. Holds constants (change values here, and bump `RULESET_VERSION`, i
 |---|---|
 | `BaseStore` | Interface: `read_bytes`, `write_bytes`, `exists`, `list(prefix)`, `delete`, plus helpers `read_json`, `write_json`, `append_line` (audit), `read_lines`. |
 | `LocalStore(root)` | Stores under a local directory (local dev, tests). Refuses paths that escape the root; writes atomically. |
-| `DataikuFolderStore(folder_ref)` | Same interface on a Dataiku managed folder (`dataiku.Folder`). Works with any Dataiku storage connection. |
+| `DataikuFolderStore(folder_ref)` | Same interface on a Dataiku managed folder (`dataiku.Folder`). Works with any Dataiku storage connection. A missing folder raises `StorageError` with the fix (shown in the UI as HTTP 503, and logged). |
 | `find_template(kind)` | Path of the approved Word template: `templates/TEMPLATE_*.docx` if present, otherwise a top-level `.docx` whose name contains "template" and "Information Security Risk Assessment" / "Penetration". |
 | `get_store()` | The process-wide store. Env var `CISD_LOCAL_STORE` selects local mode; otherwise the managed folder. |
 | `set_store(store)` | Injects a store (tests). |
@@ -823,6 +823,7 @@ drafts one risk per Non-Compliant control), so it **cannot hallucinate** and is 
 | `tests/test_pt_export_modes.py` | `CISD_LOCAL_STORE=$(mktemp -d) python tests/test_pt_export_modes.py` | PT export: reviewed, zero-findings completed/not completed, reviewed filter. |
 | `tests/test_llm_resilience.py` | `python tests/test_llm_resilience.py` | Cut-off JSON, AC02-style decisions, uncited facts, missing answers, batching. |
 | `tests/test_ocr.py` | `python tests/test_ocr.py` | OCR step with a stub vision model: uploaded images, scanned pages, images in PDF/Word, duplicates, roles (no PT candidate from a scope scan), OCR flags, failures/circuit breaker/cap, re-runs, unique block ids, CR/BRD scanned PDFs, diagnostics. No templates needed. |
+| `tests/test_ops_messages.py` | `python tests/test_ops_messages.py` | Missing managed folder → clear message; job start/outcome/reason in the backend log; image-only documents with no OCR text explain why. |
 | `tests/test_env_compat.py` | in the code env | Library resolution and versions. |
 
 `tools/make_manifest.py` - run it **before every commit that touches `dataiku/project_lib`** (it updates the
@@ -849,6 +850,9 @@ fingerprints inside `tools/verify_library.py`). `tools/verify_library.py` - past
 
 | Symptom | Cause | Fix / where |
 |---|---|---|
+| `Managed folder name not found: cisd_workbench in <PROJECT>` (or the UI says the managed folder does not exist) | The project (e.g. a new copy such as `CISD_3`) has no folder named `cisd_workbench` | Create the managed folder with that name in the project and upload the two templates into it, or set `SETTINGS["managed_folder"]` |
+| A job ends after a few seconds | The step failed early or had nothing to do | The backend log has `Job … FAILED: stage '…': <reason>` and a stack, or `finished` plus one `step '…' done in N s` line per step and the OCR counts |
+| "Nothing readable yet: the documents contain only images or scanned pages…" | OCR read no text (no text, or the vision model failed) | Processing tab → *Read images (OCR)* result; Diagnostics → *Test LLM connection* (vision model) |
 | "Backend not reachable … `${backendUrlPrefix}`" | Dataiku's URL helper returned an unfilled placeholder | `app.js` `discoverBackend` probes other prefixes; restart backend; check the Logs tab |
 | `ImportError: cannot import name 'x' from 'cisd.compat'` / `module 'cisd.docx_engine' has no attribute 'load'` | The library on Dataiku has **old files** | Run `verify()`; replace every `OUTDATED/MISSING` file; restart the backend |
 | `LLM Mesh returned an unsuccessful response: …` | Wrong `llm_id` (e.g. connection name) or no access | `/api/llm/test` (open the webapp with `#admin`); fix `llm_id` or project variable `cisd_llm_id` |

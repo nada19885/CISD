@@ -6,8 +6,10 @@ reports are views generated from a frozen revision of it.
 """
 import copy
 import io
+import logging
 import os
 import threading
+import time
 import traceback
 import uuid
 
@@ -15,6 +17,8 @@ from . import ingest
 from .config import ISRA_DOC_ROLES, PT_DOC_ROLES, RULESET_VERSION, SETTINGS
 from .storage import assessment_lock, find_template, get_store
 from .util import new_id, next_block_number, now_iso, seq_id, sha256
+
+log = logging.getLogger("cisd.jobs")
 
 ADMIN_USERS = set()  # optionally fill with Dataiku logins allowed to see every assessment
 
@@ -290,14 +294,20 @@ def start_job(aid, actor, stage, **kwargs):
         job["progress"] = msg
 
     def run():
+        t0 = time.time()
+        log.info("Job %s started: assessment %s, stage '%s'", jid, aid, stage)
         try:
             from . import pipelines
             pipelines.run(st["type"], aid, actor, stage, progress, **kwargs)
             job["status"] = "done"
+            log.info("Job %s finished: stage '%s' in %.1f s", jid, stage, time.time() - t0)
         except Exception as e:  # noqa: BLE001
             job["status"] = "failed"
             job["error"] = str(e)
             job["trace"] = traceback.format_exc()[-3000:]
+            # the reason and stack only; document content is never part of these messages
+            log.error("Job %s FAILED: stage '%s' after %.1f s: %s\n%s", jid, stage, time.time() - t0,
+                      str(e)[:500], job["trace"])
         finally:
             job["finished_at"] = now_iso()
 

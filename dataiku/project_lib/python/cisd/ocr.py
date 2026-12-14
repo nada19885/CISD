@@ -70,20 +70,23 @@ def prepare_image(data, ext):
     fmt = (im.format or "").upper()
     if max(w, h) <= mx and fmt in ("PNG", "JPEG") and im.mode in ("RGB", "L"):
         return data, "image/png" if fmt == "PNG" else "image/jpeg"
-    if getattr(im, "n_frames", 1) > 1:
-        im.seek(0)
-    if im.mode in ("RGBA", "LA", "P", "PA"):
-        im = im.convert("RGBA")
-        bg = Image.new("RGB", im.size, (255, 255, 255))
-        bg.paste(im, mask=im.split()[-1])
-        im = bg
-    elif im.mode not in ("RGB", "L"):
-        im = im.convert("RGB")
-    if max(w, h) > mx:
-        s = mx / float(max(w, h))
-        im = im.resize((max(1, int(w * s)), max(1, int(h * s))))
-    out = io.BytesIO()
-    im.save(out, format="PNG")
+    try:
+        if getattr(im, "n_frames", 1) > 1:
+            im.seek(0)
+        if im.mode in ("RGBA", "LA", "P", "PA"):
+            im = im.convert("RGBA")
+            bg = Image.new("RGB", im.size, (255, 255, 255))
+            bg.paste(im, mask=im.split()[-1])
+            im = bg
+        elif im.mode not in ("RGB", "L"):
+            im = im.convert("RGB")
+        if max(w, h) > mx:
+            s = mx / float(max(w, h))
+            im = im.resize((max(1, int(w * s)), max(1, int(h * s))))
+        out = io.BytesIO()
+        im.save(out, format="PNG")
+    except Exception as e:  # noqa: BLE001 - unusual modes (16-bit, CMYK with odd profiles, ...)
+        raise Unsupported(f"image could not be converted ({e.__class__.__name__})")
     return out.getvalue(), "image/png"
 
 
