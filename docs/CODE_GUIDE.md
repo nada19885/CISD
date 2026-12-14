@@ -778,6 +778,8 @@ reported: the PT introduction refers to "section 3" while the methodology is Sec
 - All prompts include `UNTRUSTED_NOTICE`; model reasoning (`<think>…</think>`) is stripped and never stored.
 - Citations are **resolved by the backend** (`evidence_view`, `_envelope`); model-invented fact/block ids are dropped.
 - `complete_json` retries twice, feeding back the validation error; cut-off replies get a "be shorter" hint.
+- A stray backslash in the model's JSON (`C:\Program Files`, `\_`) is repaired in `extract_json` (kept as a literal
+  backslash) instead of costing a full retry; any other malformed JSON is still retried.
 - On the last attempt, validators *repair safely* instead of failing the stage: missing answers → `unknown`; uncited
   facts and baseless risks are dropped; out-of-range ratings → null. Nothing is invented to fill the gap.
 - Request content is never logged; only task names, attempt counts and short error reasons.
@@ -855,6 +857,7 @@ fingerprints inside `tools/verify_library.py`). `tools/verify_library.py` - past
 | "Nothing readable yet: the documents contain only images or scanned pages…" | OCR read no text (no text, or the vision model failed) | Processing tab → *Read images (OCR)* result; Diagnostics → *Test LLM connection* (vision model) |
 | "Backend not reachable … `${backendUrlPrefix}`" | Dataiku's URL helper returned an unfilled placeholder | `app.js` `discoverBackend` probes other prefixes; restart backend; check the Logs tab |
 | `ImportError: cannot import name 'x' from 'cisd.compat'` / `module 'cisd.docx_engine' has no attribute 'load'` | The library on Dataiku has **old files** | Run `verify()`; replace every `OUTDATED/MISSING` file; restart the backend |
+| `No module named 'cisd.isra.pipeline'` (from `isra/export.py`, line 17) | `isra/export.py` on Dataiku holds the content of `pt/export.py` (copy-paste mix-up); only the PT file imports `.pipeline` | Replace `isra/export.py` with the repository version; run `verify()` (it reports it as `OUTDATED`) |
 | `LLM Mesh returned an unsuccessful response: …` | Wrong `llm_id` (e.g. connection name) or no access | `/api/llm/test` (open the webapp with `#admin`); fix `llm_id` or project variable `cisd_llm_id` |
 | `LLM task … attempt N failed: …` in the log | The model broke a rule; the call is retried (normal) | Only a problem if all 3 attempts fail → the stage shows `failed`; re-run just that step |
 | `No file at …/templates/TEMPLATE_ISRA.docx` / "approved template has not been uploaded" | Template missing from the managed folder | Upload it (any location from 7.3 `find_template`) |

@@ -23,7 +23,7 @@ MANIFEST = {
     "isra/export.py": "d3c120eb14a55c43",
     "isra/risk.py": "1efd3360f9231ff5",
     "isra/rules.py": "7134c89436012c56",
-    "llm.py": "8d06144ec5435ba2",
+    "llm.py": "8dc11e598a736bbe",
     "ocr.py": "dfcaeda2458fee6c",
     "pipelines.py": "b68a006506d6f95e",
     "pt/__init__.py": "e3b0c44298fc1c14",

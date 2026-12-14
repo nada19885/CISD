@@ -231,8 +231,25 @@ def extract_json(text):
         elif ch == closer:
             depth -= 1
             if depth == 0:
-                return json.loads(t[start:i + 1])
+                return _loads_lenient(t[start:i + 1])
     raise ValueError("unterminated JSON in response")
+
+
+# a valid escape pair is consumed whole (so the second backslash of an escaped backslash is never touched);
+# a lone backslash is doubled
+_ESCAPES = re.compile(r'\\(?:u[0-9a-fA-F]{4}|["\\/bfnrt])|\\')
+
+
+def _loads_lenient(snippet):
+    """json.loads, plus one safe repair: a stray backslash written by the model (Windows paths such as
+    C:\\Program Files, or "\\_") is kept as a literal backslash instead of failing the whole reply.
+    Nothing is added or removed from the content, so no retry (minutes on a long answer) is needed."""
+    try:
+        return json.loads(snippet)
+    except json.JSONDecodeError as e:
+        if "escape" not in str(e):
+            raise
+        return json.loads(_ESCAPES.sub(lambda m: m.group(0) if len(m.group(0)) > 1 else "\\\\", snippet))
 
 
 def complete_json(task, system_prompt, user_prompt, validate=None, max_retries=None):

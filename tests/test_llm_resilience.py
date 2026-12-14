@@ -102,5 +102,15 @@ try:
 except Exception as e:  # noqa: BLE001
     check(False, "fact extraction raised: %r" % e)
 
+# ---- a stray backslash from the model is repaired, not retried ------------------------------------------------------
+cases = [(r'{"a": "C:\Program Files\x"}', "C:\\Program Files\\x"), (r'{"a": "x\\_y \_z"}', "x\\_y \\_z"),
+         (r'{"a": "caf\u00e9 \u12"}', "caf\u00e9 \\u12"), (r'{"a": "l1\nl2 \"q\""}', 'l1\nl2 "q"')]
+check(all(llm.extract_json(raw)["a"] == want for raw, want in cases),
+      "invalid \\escape (Windows paths, \\_) is kept as a literal backslash; valid escapes are unchanged")
+calls.clear()
+llm.set_backend(lambda system, user: (calls.append(1), r'{"answers": [{"path": "C:\inetpub\wwwroot"}]}')[1])
+obj, m = llm.complete_json("T", "s", "u")
+check(m["attempts"] == 1 and obj["answers"][0]["path"] == "C:\\inetpub\\wwwroot", "such a reply needs no retry")
+
 print("\nALL PASSED" if not fails else "\nFAILED: %d" % len(fails))
 sys.exit(1 if fails else 0)
