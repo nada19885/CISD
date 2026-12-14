@@ -160,6 +160,7 @@ tests/
   test_env_compat.py              Checks library resolution in the code env
   run_isra_export.py, run_pt_export.py, synthetic.py   Helpers to produce sample reports
 tools/
+  install_library.py              Run in a Dataiku notebook: installs/updates python/cisd and the webapp tabs from the repo ZIP
   make_manifest.py                Regenerates the file fingerprints in verify_library.py
   verify_library.py               Run in a Dataiku notebook: lists library files that differ from the repo
 env/
@@ -826,6 +827,7 @@ drafts one risk per Non-Compliant control), so it **cannot hallucinate** and is 
 | `tests/test_llm_resilience.py` | `python tests/test_llm_resilience.py` | Cut-off JSON, AC02-style decisions, uncited facts, missing answers, batching. |
 | `tests/test_ocr.py` | `python tests/test_ocr.py` | OCR step with a stub vision model: uploaded images, scanned pages, images in PDF/Word, duplicates, roles (no PT candidate from a scope scan), OCR flags, failures/circuit breaker/cap, re-runs, unique block ids, CR/BRD scanned PDFs, diagnostics. No templates needed. |
 | `tests/test_ops_messages.py` | `python tests/test_ops_messages.py` | Missing managed folder → clear message; job start/outcome/reason in the backend log; image-only documents with no OCR text explain why. |
+| `tests/test_install_library.py` | `python tests/test_install_library.py` | The installer with stand-ins for the Dataiku library, folder and webapp. Covered: fresh install; repairing `isra/export.py`; an inconsistent ZIP refused before writing; unsafe paths; dry run; second run with no change; backups; ambiguous webapps; a failed write and its re-run. |
 | `tests/test_env_compat.py` | in the code env | Library resolution and versions. |
 
 `tools/make_manifest.py` - run it **before every commit that touches `dataiku/project_lib`** (it updates the
@@ -841,12 +843,27 @@ fingerprints inside `tools/verify_library.py`). `tools/verify_library.py` - past
 
 **Deploy**
 1. Create the code env (Python 3.11) with the packages above; select it on the webapp.
-2. Project **Libraries** → `python/cisd/` ← copy `dataiku/project_lib/python/cisd` (keep `isra/` and `pt/` with their
-   `__init__.py`), or import from Git (Libraries → Git → Import from Git, path `dataiku/project_lib/python/cisd`).
-3. Create the managed folder `cisd_workbench`; upload the two approved Word templates into it.
-4. Create a Standard webapp with a Python backend: paste `body.html`, `style.css`, `app.js`, `backend.py`.
-5. Restart the backend after **every** library change (the library is imported once at start-up) and hard-refresh the page.
-6. Check the library: notebook → `verify()` from `tools/verify_library.py`.
+2. Create the managed folder `cisd_workbench`; upload the two approved Word templates into it.
+3. Create a Standard webapp with a Python backend.
+   The first time, paste `backend.py` into its Python tab, so that the installer can recognise it.
+4. Upload the repository ZIP (GitHub → Code → Download ZIP) into `cisd_workbench`.
+   Then run `tools/install_library.py` in a project notebook. It writes `python/cisd`, fills the four webapp tabs
+   and restarts the backend.
+5. For every later update, upload the new ZIP and run the installer cell again. It writes only what changed, keeps
+   backups under `_install_backups/`, and never deletes.
+
+**By hand** (only if the installer cannot be used):
+- Copy `dataiku/project_lib/python/cisd` into **Libraries** → `python/cisd/`, keeping `isra/` and `pt/` with their
+  `__init__.py`.
+- Paste the four webapp files into their tabs.
+- Restart the backend after **every** library change, because the library is imported once at start-up.
+- Check the result with `verify()` from `tools/verify_library.py`.
+
+`install_library.check_library(files)` is the pre-install check. It parses every module and resolves every
+`cisd` import, relative or absolute, to a module and a top-level name.
+
+If the webapp's settings do not expose the four tabs under the keys `python` / `html` / `css` / `js`, the installer
+leaves the tabs alone and says so. It still installs the library and restarts the backend.
 
 **Troubleshooting map**
 
@@ -856,8 +873,10 @@ fingerprints inside `tools/verify_library.py`). `tools/verify_library.py` - past
 | A job ends after a few seconds | The step failed early or had nothing to do | The backend log has `Job … FAILED: stage '…': <reason>` and a stack, or `finished` plus one `step '…' done in N s` line per step and the OCR counts |
 | "Nothing readable yet: the documents contain only images or scanned pages…" | OCR read no text (no text, or the vision model failed) | Processing tab → *Read images (OCR)* result; Diagnostics → *Test LLM connection* (vision model) |
 | "Backend not reachable … `${backendUrlPrefix}`" | Dataiku's URL helper returned an unfilled placeholder | `app.js` `discoverBackend` probes other prefixes; restart backend; check the Logs tab |
-| `ImportError: cannot import name 'x' from 'cisd.compat'` / `module 'cisd.docx_engine' has no attribute 'load'` | The library on Dataiku has **old files** | Run `verify()`; replace every `OUTDATED/MISSING` file; restart the backend |
-| `No module named 'cisd.isra.pipeline'` (from `isra/export.py`, line 17) | `isra/export.py` on Dataiku holds the content of `pt/export.py` (copy-paste mix-up); only the PT file imports `.pipeline` | Replace `isra/export.py` with the repository version; run `verify()` (it reports it as `OUTDATED`) |
+| `ImportError: cannot import name 'x' from 'cisd.compat'` / `module 'cisd.docx_engine' has no attribute 'load'` | The library on Dataiku has **old files** | Run the installer with the current ZIP (or `verify()` and replace every `OUTDATED/MISSING` file); restart the backend |
+| `No module named 'cisd.isra.pipeline'` (from `isra/export.py`, line 17) | `isra/export.py` on Dataiku holds the content of `pt/export.py` (copy-paste mix-up); only the PT file imports `.pipeline` | Run the installer with the current ZIP: it rewrites `isra/export.py` (backup kept) and restarts the backend |
+| Installer: `NOT INSTALLED: The ZIP's library is not consistent…` | The ZIP is not a clean download of the repository | Download the ZIP again from GitHub; nothing was changed on Dataiku |
+| Installer: `No webapp in this project runs the CISD backend yet` | No webapp's Python tab imports `cisd` | Paste `backend.py` into the webapp's Python tab once, or set `WEBAPP_ID` |
 | `LLM Mesh returned an unsuccessful response: …` | Wrong `llm_id` (e.g. connection name) or no access | `/api/llm/test` (open the webapp with `#admin`); fix `llm_id` or project variable `cisd_llm_id` |
 | `LLM task … attempt N failed: …` in the log | The model broke a rule; the call is retried (normal) | Only a problem if all 3 attempts fail → the stage shows `failed`; re-run just that step |
 | `No file at …/templates/TEMPLATE_ISRA.docx` / "approved template has not been uploaded" | Template missing from the managed folder | Upload it (any location from 7.3 `find_template`) |

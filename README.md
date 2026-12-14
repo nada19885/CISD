@@ -57,6 +57,7 @@ dataiku/project_lib/python/cisd/   -> Dataiku project library  (Libraries > pyth
     pt/               pipeline (candidates, scope, drafting, aggregation), export
 dataiku/webapp/      body.html, style.css, app.js, backend.py  -> the four tabs of the webapp
 local_dev/           run_local.py (local server), mock_llm.py, make_samples.py, templates
+tools/               install_library.py (one-step install/update on Dataiku), verify_library.py, make_manifest.py
 tests/               e2e_local.py and export tests
 ```
 
@@ -87,7 +88,8 @@ tests/               e2e_local.py and export tests
      the diagnostics page (open the webapp with `#admin` added to its address; the *Diagnostics* tab appears).
    * OCR uses the multimodal LLM Mesh model, so `docling` / `rapidocr` are not needed. OCR needs PyMuPDF (to render
      scanned pages) and Pillow (to convert/scale images), and Dataiku 13 or later (images in LLM Mesh messages).
-2. **Project library**: in *Libraries*, create the folder `python/cisd` and copy in the content of
+2. **Project library**: use the installer (see *Updating the code* below): it writes `python/cisd` for you.
+   By hand: in *Libraries*, create the folder `python/cisd` and copy in the content of
    `dataiku/project_lib/python/cisd`, keeping the `isra/` and `pt/` subfolders and their `__init__.py` files.
 3. **Managed folder**: create a managed folder named **`cisd_workbench`** on bank-approved storage. If you use
    another name or id, update `SETTINGS["managed_folder"]`. Upload the approved Word templates into the folder, either
@@ -110,6 +112,29 @@ tests/               e2e_local.py and export tests
    In the webapp settings, **do not** enable "require authentication" bypass. The backend identifies users with
    `get_auth_info_from_browser_headers`, so it needs authenticated access.
 7. Start the backend and open the webapp.
+
+### Updating the code (no copy-paste)
+
+`tools/install_library.py` installs or updates the whole library, and the webapp's four tabs, from the repository ZIP.
+Use it for every update instead of pasting files by hand.
+
+1. On GitHub choose **Code → Download ZIP** (`CISD-main.zip`).
+2. Upload the ZIP into the managed folder `cisd_workbench`.
+3. In a Python notebook of the project, paste `tools/install_library.py` into a cell and run it. Keep the notebook;
+   next time, upload the new ZIP and run the cell again.
+
+What the installer does:
+* **Checks before it writes.** Every file must be valid Python, and every import between the CISD modules must point
+  at a module and a name that exist. A file pasted into the wrong place, for example the PT export code in
+  `isra/export.py`, is reported with its file and line, and nothing is written.
+* **Writes and confirms.** It writes only the files that differ, then reads every file back to confirm Dataiku
+  holds the repository version.
+* **Updates the webapp.** It updates the tabs of the webapp whose backend imports `cisd`, then restarts its backend.
+* **Keeps backups.** Every replaced version is saved under `_install_backups/<date-time>/` in the managed folder.
+* **Never deletes.** Library files that are not in the ZIP are only listed.
+
+Set `DRY_RUN = True` at the top to see the changes without making them. A restart stops any analysis that is
+running at that moment.
 
 ### Access and data handling
 
