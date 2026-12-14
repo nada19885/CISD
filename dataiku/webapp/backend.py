@@ -111,7 +111,7 @@ def environment():
 def modules():
     """Self-check of the project library: imports every module and reports failures (detects stale/partial copies)."""
     import importlib
-    names = ["config", "util", "storage", "llm", "compat", "ingest", "facts", "service", "edits", "pipelines", "docx_engine",
+    names = ["config", "util", "storage", "llm", "compat", "ingest", "ocr", "facts", "service", "edits", "pipelines", "docx_engine",
              "tools", "isra.catalogue", "isra.answers", "isra.rules", "isra.risk", "isra.export", "pt.pipeline", "pt.export"]
     out = {}
     for n in names:
@@ -143,6 +143,7 @@ def meta():
                "severities": PT_SEVERITIES, "impacts": PT_IMPACTS, "likelihoods": PT_LIKELIHOODS,
                "owasp": OWASP_2021, "doc_roles": sorted(PT_DOC_ROLES)},
         "max_upload_mb": SETTINGS["max_upload_mb"],
+        "ocr_enabled": bool(SETTINGS.get("ocr_enabled", True)),
     })
 
 

@@ -1,24 +1,25 @@
 """
 Stage orchestration (runs inside a background job).
 
-ISRA:  extract -> answer -> rules -> assess            ("full" runs all four)
-PT:    extract (+candidates) | scope | draft            ("prepare" = extract, "draft_all" = scope + draft)
+ISRA:  ocr -> extract -> answer -> rules -> assess     ("full" runs all five)
+PT:    ocr -> extract (+candidates) | scope | draft     ("prepare" = ocr + extract, "draft_all" = scope + draft)
+`ocr` only reads what has not been read yet, so re-running it is cheap.
 """
 from .facts import extract_facts
-from .service import ServiceError, audit, load_blocks, load_state, record_stage, save_state
+from .service import ServiceError, audit, load_blocks, load_state, record_stage, save_blocks, save_state
 from .storage import assessment_lock
 from .util import now_iso
 
 
 def run(kind, aid, actor, stage, progress, **kw):
     if kind == "isra":
-        stages = {"full": ["extract", "answer", "rules", "assess"], "extract": ["extract"], "answer": ["answer"],
+        stages = {"full": ["ocr", "extract", "answer", "rules", "assess"], "ocr": ["ocr"], "extract": ["extract"], "answer": ["answer"],
                   "rules": ["rules"], "assess": ["assess"], "reassess": ["reassess"]}[stage]
         for s in stages:
             progress(f"{s}...")
             ISRA_STAGES[s](aid, actor, progress, **kw)
     else:
-        stages = {"prepare": ["extract"], "extract": ["extract"], "candidates": ["candidates"], "scope": ["scope"],
+        stages = {"prepare": ["ocr", "extract"], "ocr": ["ocr"], "extract": ["extract"], "candidates": ["candidates"], "scope": ["scope"],
                   "draft": ["draft"], "draft_all": ["scope", "draft"]}[stage]
         for s in stages:
             progress(f"{s}...")
@@ -43,6 +44,32 @@ def _protected_fact_ids(st):
         if c.get("decision") != "pending":
             ids.update(c.get("fact_ids", []))
     return ids
+
+
+def run_ocr(aid, actor, progress, **kw):
+    """Reads uploaded images, scanned PDF pages and embedded images with the multimodal model (see ocr.py).
+    One unreadable image never fails the job: failures are recorded and shown, and retried on the next run."""
+    from . import ocr
+    from .storage import get_store
+    st = load_state(aid)
+    items, decisions = ocr.plan(st, load_blocks(aid))
+    results, pending = ocr.read_items(st, items, get_store(), on_progress=lambda i, n: progress(f"OCR: image {i}/{n}"))
+    with assessment_lock(aid):
+        st = load_state(aid)
+        blocks, summary = ocr.apply(st, load_blocks(aid), results, decisions, pending)
+        save_blocks(aid, blocks)
+        if summary["new_blocks"]:
+            st["stale"]["facts"] = "Text was read from images (OCR) - re-run fact extraction."
+        if summary["failed"] or summary["pending"]:
+            st["stale"]["ocr"] = (f"{summary['failed']} image(s)/page(s) could not be read by OCR"
+                                  + (f" and {summary['pending']} are still waiting" if summary["pending"] else "")
+                                  + " - check the vision model on the Diagnostics page, then re-run 'Read images (OCR)'.")
+        else:
+            st["stale"].pop("ocr", None)
+        record_stage(st, "ocr", "done", meta=summary)
+        audit(st, actor, "run_stage", "ocr", None, {k: summary[k] for k in ("pages_read", "images_read", "no_text", "failed",
+                                                                            "skipped", "duplicates", "pending", "new_blocks")})
+        save_state(st)
 
 
 def _extract(aid, actor, progress, kind):
@@ -165,7 +192,7 @@ def isra_reassess(aid, actor, progress, only_controls=None, **kw):
     isra_assess(aid, actor, progress, only_controls=sorted(affected))
 
 
-ISRA_STAGES = {"extract": isra_extract, "answer": isra_answer, "rules": isra_rules, "assess": isra_assess,
+ISRA_STAGES = {"ocr": run_ocr, "extract": isra_extract, "answer": isra_answer, "rules": isra_rules, "assess": isra_assess,
                "reassess": isra_reassess}
 
 
@@ -230,7 +257,7 @@ def pt_draft(aid, actor, progress, finding_ids=None, **kw):
         save_state(fresh)
 
 
-PT_STAGES = {"extract": pt_extract, "candidates": pt_candidates, "scope": pt_scope, "draft": pt_draft}
+PT_STAGES = {"ocr": run_ocr, "extract": pt_extract, "candidates": pt_candidates, "scope": pt_scope, "draft": pt_draft}
 
 
 def stamp():

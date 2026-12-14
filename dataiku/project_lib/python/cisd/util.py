@@ -105,3 +105,11 @@ def to_yesno(v):
     if s in NO or s.startswith("no ") or s == "no":
         return "No"
     return None
+
+
+def next_block_number(blocks):
+    """Next free block number (B0001, ...). Based on the highest id in use, not the count, so ids stay unique
+    after a document (and its blocks) has been removed."""
+    nums = [int(str(b.get("block_id"))[1:]) for b in blocks
+            if str(b.get("block_id", "")).startswith("B") and str(b.get("block_id"))[1:].isdigit()]
+    return max(nums or [0]) + 1

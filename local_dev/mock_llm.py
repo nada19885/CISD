@@ -7,6 +7,9 @@ It dispatches on the `TASK:` line and answers strictly from the prompt contents:
   * LLM2 (answers / scope / drafting): answers only from facts whose attribute matches the question.
   * LLM3 (risk): one risk per Non-Compliant control in the prompt, impact/likelihood from a fixed rubric.
 It never invents values, which makes it suitable to verify the "no hallucinated findings" behaviour.
+
+`mock_vision` stands in for the multimodal (OCR) model: a test image carries its own "transcription" in a PNG text
+chunk named `cisd_ocr`; any other image has no text.
 """
 import json
 import re
@@ -224,3 +227,18 @@ def mock_complete(system, user):
     else:
         raise RuntimeError(f"mock LLM: unknown task {t}")
     return "<think>mock reasoning</think>\n```json\n" + json.dumps(obj) + "\n```"
+
+
+def mock_vision(system, text, image, mime):
+    """Deterministic OCR stand-in: the PNG text chunk `cisd_ocr` of the image, the diagnostics test code, or NO_TEXT."""
+    if _task(system) == "OCR_SELFTEST":
+        return "CISD 7351"
+    try:
+        import io
+        from PIL import Image
+        t = Image.open(io.BytesIO(image)).info.get("cisd_ocr")
+        if t:
+            return "<think>mock</think>" + t
+    except Exception:  # noqa: BLE001
+        pass
+    return "NO_TEXT"

@@ -23,8 +23,8 @@ RULESET_VERSION = "ISRA-PT-RULES-0.1"
 # Text generation: every current stage (fact extraction, question answering, risk assessment, PT drafting,
 # CR summary, BRD gap) uses this model.
 GENERATION_LLM_ID = "openai:Nutamix_GPU:qwen3-32b"
-# Multimodal (vision) model: registered for the later image/OCR step. Nothing calls it yet, because images are
-# stored but not read; it is only connectivity-tested on the diagnostics page.
+# Multimodal (vision) model: OCR of uploaded images, scanned PDF pages and images embedded in PDF/Word/Excel
+# files (see ocr.py). It only transcribes; everything else is done by the generation model.
 MULTIMODAL_LLM_ID = "openai:qwen3-6-35b-a3b-fp8:qwen36-35b-a3b-fp8-1"
 
 SETTINGS = {
@@ -49,6 +49,15 @@ SETTINGS = {
     "llm_temperature": None,
     # Max characters of source text sent in one extraction call.
     "extraction_chunk_chars": 9000,
+    # OCR with the multimodal model (the "Read images (OCR)" step, run before fact extraction).
+    "ocr_enabled": True,
+    "ocr_scanned_pdf_pages": True,       # PDF pages without a text layer are rendered and read
+    "ocr_embedded_images": True,         # images inside PDF/Word/Excel files, and uploaded image files
+    "ocr_page_dpi": 150,                 # rendering resolution of scanned PDF pages
+    "ocr_max_side_px": 2000,             # larger images are scaled down before they are sent
+    "ocr_min_side_px": 60,               # smaller images (icons, bullets) are skipped
+    "ocr_max_items_per_run": 200,        # bound on model calls per run; the rest stays pending for the next run
+    "ocr_block_chars": 1500,             # OCR text is split into passages of about this size
 }
 
 PLACEHOLDER_VALUES = {

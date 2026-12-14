@@ -109,6 +109,8 @@ def build_candidates(state):
             "kind": "raw_alert" if g["types"] == {"raw_alert"} else "tester_reported",
             "stated_verification": sorted(g["verification"]),
             "original_ratings": ratings,
+            # every supporting fact was read from an image: the tester checks the text against the screenshot
+            "from_ocr": all(fmap[fid].get("from_ocr") for fid in g["fact_ids"]),
         })
     # possible duplicates are flagged, never merged automatically
     for c in existing:

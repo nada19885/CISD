@@ -1,7 +1,6 @@
 """
-LLM Mesh adapter: bank-authorised models (a text generation model, plus a registered vision model for the later
-image step), structured JSON output, bounded
-retries, no hidden-reasoning capture.
+LLM Mesh adapter: bank-authorised models only (a text generation model, and a multimodal model used for OCR),
+structured JSON output, bounded retries, no hidden-reasoning capture.
 
 Every prompt carries a `TASK:` line so the local mock can dispatch, and so the
 audit trail records which logical stage produced an output.
@@ -21,12 +20,19 @@ UNTRUSTED_NOTICE = (
 )
 
 _BACKEND = None  # injectable for tests / local dev
+_VISION_BACKEND = None
 
 
 def set_backend(fn):
     """fn(system_prompt, user_prompt) -> str. Used for local mock / tests."""
     global _BACKEND
     _BACKEND = fn
+
+
+def set_vision_backend(fn):
+    """fn(system_prompt, user_text, image_bytes, mime_type) -> str. Used for local mock / tests."""
+    global _VISION_BACKEND
+    _VISION_BACKEND = fn
 
 
 # which model is used for which purpose: setting key, project variable, environment variable
@@ -81,6 +87,46 @@ def _dataiku_complete(system_prompt, user_prompt, kind="generation"):
     return resp.text
 
 
+def _dataiku_complete_image(system_prompt, user_text, image, mime_type):
+    """One image + instruction to the multimodal model (LLM Mesh multipart message, image sent inline)."""
+    import dataiku
+    project = dataiku.api_client().get_default_project()
+    completion = project.get_llm(resolve_llm_id(project, "multimodal")).new_completion()
+    if not hasattr(completion, "new_multipart_message"):
+        raise RuntimeError("This Dataiku version cannot send images to an LLM (no multipart messages). "
+                           "OCR needs Dataiku 13 or later.")
+    completion.with_message(system_prompt, role="system")
+    completion.new_multipart_message(role="user").with_text(user_text).with_inline_image(image, mime_type=mime_type).add()
+    resp = completion.execute()
+    if not resp.success:
+        raise RuntimeError("LLM Mesh returned an unsuccessful response: " + describe_failure(resp))
+    return resp.text
+
+
+def complete_image(task, system_prompt, user_text, image, mime_type, max_retries=None):
+    """Sends one image to the multimodal model and returns (text, meta). Hidden reasoning is stripped.
+    Retries (bounded) on errors and empty replies. The image content is untrusted, like any document."""
+    max_retries = SETTINGS.get("llm_max_retries", 2) if max_retries is None else max_retries
+    sys_p = f"TASK: {task}\n{UNTRUSTED_NOTICE}\n{system_prompt} /no_think"
+    errors = []
+    for attempt in range(max_retries + 1):
+        try:
+            if _VISION_BACKEND is not None:
+                text = _VISION_BACKEND(sys_p, user_text, image, mime_type)
+            else:
+                text = _dataiku_complete_image(sys_p, user_text, image, mime_type)
+            text = _THINK.sub("", text or "")
+            text = re.sub(r"^```[a-zA-Z]*\s*|\s*```$", "", text.strip()).strip()
+            if not text:
+                raise ValueError("empty reply")
+            return text, {"task": task, "attempts": attempt + 1, "errors": errors}
+        except Exception as e:  # noqa: BLE001 - bounded retry; the caller records the final failure
+            msg = str(e)[:300]
+            errors.append(msg)
+            log.warning("LLM task %s attempt %s failed: %s", task, attempt + 1, msg)
+    raise RuntimeError(f"{task} failed after {max_retries + 1} attempts: {errors[-1] if errors else ''}")
+
+
 def describe_failure(resp):
     """Short, content-free reason for an unsuccessful LLM Mesh response (never includes prompts or answers)."""
     raw = getattr(resp, "_raw", None)
@@ -96,9 +142,14 @@ def diagnose():
     """Connection test for the diagnostics page: one tiny call to each registered model + the LLM ids this project can see."""
     out = {"ok": False, "detail": None, "available": [], "user_note": None, "models": []}
     if _BACKEND is not None:
+        if _VISION_BACKEND is not None:
+            from .ocr import vision_selftest
+            vt = vision_selftest()
         for kind in _MODELS:
             out["models"].append({"kind": kind, "llm_id": SETTINGS[_MODELS[kind][0]], "ok": True,
                                   "detail": "mock backend (local development)"})
+        if _VISION_BACKEND is not None:
+            out["models"][1].update(ok=vt["ok"], detail="mock backend: " + vt["detail"])
         out.update(ok=True, llm_id=SETTINGS["llm_id"], detail="mock backend (local development)")
         return out
     try:
@@ -119,8 +170,13 @@ def diagnose():
     for kind in _MODELS:
         m = {"kind": kind, "llm_id": resolve_llm_id(kind=kind), "ok": False, "detail": None}
         try:
-            text = _dataiku_complete("You are a connectivity test.", "Reply with the single word OK.", kind)
-            m.update(ok=True, detail="Model answered (" + str(len(text or "")) + " characters).")
+            if kind == "multimodal":
+                from .ocr import vision_selftest
+                vt = vision_selftest()  # a generated test image, no document content
+                m.update(ok=vt["ok"], detail=vt["detail"])
+            else:
+                text = _dataiku_complete("You are a connectivity test.", "Reply with the single word OK.", kind)
+                m.update(ok=True, detail="Model answered (" + str(len(text or "")) + " characters).")
         except Exception as e:  # noqa: BLE001
             m["detail"] = str(e)[:500]
         if ids and m["llm_id"] not in ids:

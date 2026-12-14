@@ -11,10 +11,11 @@ Rules honoured (ISRA/PT blueprints):
     (openpyxl never recalculates), hidden option-list columns and data-validation
     sources are NOT treated as answers, "Select"/"To be filled" is UNANSWERED,
     blank is different from an explicit "No".
-  * PDF: page-indexed text blocks with bounding boxes; image-only pages flagged
-    `scanned_text_unavailable` (OCR deferred).
+  * PDF: page-indexed text blocks with bounding boxes; image-only pages get a
+    `scanned_text_unavailable` placeholder that the OCR step (ocr.py) replaces with the text it reads.
   * Word: ordered paragraphs/tables with heading path anchors; images preserved.
-  * Images: registered as assets with status `image_review_pending`.
+  * Images (uploaded files and images embedded in PDF/Word/Excel) are stored as assets; their text is read
+    later by the OCR step, in a background job (one model call per image is too slow for the upload request).
   * Macros are never executed; encrypted / unreadable files are flagged.
 """
 import io
@@ -231,17 +232,22 @@ def parse_csv(data, document_id):
 # ---------------------------------------------------------------------------
 # PDF
 # ---------------------------------------------------------------------------
-def parse_pdf(data, document_id):
-    blocks, assets, issues = [], [], []
-    fitz = None  # PyMuPDF is imported as `pymupdf` (some envs have an unrelated `fitz` package that shadows the old name)
+def pymupdf_module():
+    """PyMuPDF, or None. Imported as `pymupdf` first (some envs have an unrelated `fitz` package that shadows the
+    old name)."""
     for _name in ("pymupdf", "fitz"):
         try:
             _m = __import__(_name)
             if callable(getattr(_m, "open", None)) and hasattr(_m, "Rect"):
-                fitz = _m
-                break
+                return _m
         except Exception:  # noqa: BLE001
             continue
+    return None
+
+
+def parse_pdf(data, document_id):
+    blocks, assets, issues = [], [], []
+    fitz = pymupdf_module()
     if fitz is None:
         try:
             import pdfplumber
@@ -251,7 +257,7 @@ def parse_pdf(data, document_id):
             for pno, page in enumerate(pdf.pages, start=1):
                 t = page.extract_text() or ""
                 if len(t.strip()) < 30:
-                    issues.append(f"Page {pno}: little or no native text (scanned_text_unavailable).")
+                    issues.append(f"Page {pno}: scanned_text_unavailable - read by the OCR step (needs PyMuPDF).")
                     blocks.append({"kind": "pdf_page_unreadable", "document_id": document_id,
                                    "locator": {"page": pno}, "text": f"[page {pno}: scanned_text_unavailable]",
                                    "flags": {"status": "scanned_text_unavailable"}})
@@ -275,7 +281,7 @@ def parse_pdf(data, document_id):
         images = page.get_images(full=True)
         if text_len < 30:
             status = "scanned_text_unavailable" if images else "empty_page"
-            issues.append(f"Page {pno + 1}: {status} (OCR deferred).")
+            issues.append(f"Page {pno + 1}: {status}" + (" - read by the OCR step." if images else "."))
             blocks.append({"kind": "pdf_page_unreadable", "document_id": document_id,
                            "locator": {"page": pno + 1, "printed_page": label or None},
                            "text": f"[page {pno + 1}: {status} - content not read automatically]",

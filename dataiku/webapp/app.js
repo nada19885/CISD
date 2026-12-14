@@ -206,6 +206,7 @@
   }
   function openPanel(title) { $("evidence-title").textContent = title || "Evidence"; $("evidence-panel").className = "side-panel open"; return clear($("evidence-body")); }
   function closePanel() { $("evidence-panel").className = "side-panel"; }
+  function ocrBadge() { return h("span", { class: "badge warn", title: "Text read from an image by the vision model - check it against the image", text: "read by OCR" }); }
   function showEvidence(title, factIds, blockIds) {
     var b = openPanel(title);
     b.appendChild(h("p", { class: "muted", text: "Loading…" }));
@@ -216,7 +217,7 @@
         r.facts.forEach(function (f) {
           b.appendChild(h("div", { class: "fact" },
             h("div", null, h("strong", { text: f.fact_id + " " }), h("span", { class: "mono", text: f.attribute || f.fact_type || "" }), " ",
-              f.status ? badge(f.status) : null, f.assertion_type ? badge(f.assertion_type, "info") : null),
+              f.status ? badge(f.status) : null, f.assertion_type ? badge(f.assertion_type, "info") : null, f.from_ocr ? ocrBadge() : null),
             h("div", { text: fmt(f.value) + (f.entity ? "  (" + f.entity + ")" : "") }),
             (f.evidence || []).filter(function (e) { return e.excerpt; }).map(function (e) {
               return h("div", { class: "small muted", text: "“" + e.excerpt + "”" + (e.manual ? "  — entered by " + (e.author || "tester") : "") });
@@ -228,6 +229,8 @@
       r.blocks.forEach(function (x) {
         b.appendChild(h("div", { class: "evblock" },
           h("div", { class: "loc" }, x.block_id + " · " + (x.filename || "") + " · " + (x.role || "") + " · " + fmt(x.locator) + "  ",
+            x.kind === "ocr_text" ? ocrBadge() : null, " ",
+            (x.locator || {}).asset_id ? h("a", { href: "#", text: "open image", onclick: function (e) { e.preventDefault(); download("/api/assessments/" + S.st.assessment_id + "/assets/" + x.locator.asset_id); } }) : null, " ",
             h("a", { href: "#", text: "open original", onclick: function (e) { e.preventDefault(); download("/api/assessments/" + S.st.assessment_id + "/documents/" + x.document_id + "/original"); } })),
           h("pre", { text: x.text })));
       });
@@ -356,7 +359,8 @@
     var list = h("div");
     var input = h("input", { type: "file", multiple: true, style: "display:none", onchange: function () { addPicked(input.files); input.value = ""; } });
     var drop = h("div", { class: "drop" }, h("div", { text: "Drop files here or " }, h("a", { href: "#", text: "browse", onclick: function (e) { e.preventDefault(); input.click(); } })),
-      h("div", { class: "hint", text: "xlsx, xlsm, csv, pdf, docx, png, jpg · max " + S.meta.max_upload_mb + " MB each · images are stored for manual review (no OCR)" }), input);
+      h("div", { class: "hint", text: "xlsx, xlsm, csv, pdf, docx, png, jpg · max " + S.meta.max_upload_mb + " MB each" +
+        (S.meta.ocr_enabled ? " · images and scanned pages are read by OCR in the Processing step" : " · images are stored, not read (OCR is off)") }), input);
     drop.addEventListener("dragover", function (e) { e.preventDefault(); drop.className = "drop over"; });
     drop.addEventListener("dragleave", function () { drop.className = "drop"; });
     drop.addEventListener("drop", function (e) { e.preventDefault(); drop.className = "drop"; addPicked(e.dataTransfer.files); });
@@ -409,9 +413,14 @@
     docs.forEach(function (d) {
       var s = select("role-" + d.document_id, roles.map(function (r) { return { value: r, text: roleLabel(r) }; }), d.role);
       s.onchange = function () { post("/documents/" + d.document_id + "/role", { role: s.value }, "Role updated - re-run extraction").catch(function (e) { toast(e.message, true); }); };
-      var stCls = { readable: "ok", partially_readable: "warn", image_review_pending: "warn", unreadable: "bad" }[d.parse_status] || "";
+      var stCls = { readable: "ok", partially_readable: "warn", image_review_pending: "warn", no_text_found: "warn", unreadable: "bad" }[d.parse_status] || "";
+      var o = d.ocr || {}, ocrNote = [];
+      if (o.pages_read) ocrNote.push(o.pages_read + " page(s)");
+      if (o.images_read) ocrNote.push(o.images_read + " image(s)");
       t.appendChild(h("tr", null, h("td", { class: "mono", text: d.document_id }), h("td", null, h("a", { href: "#", text: d.filename, onclick: function (e) { e.preventDefault(); download(A("/documents/" + d.document_id + "/original")); } })),
-        h("td", null, s), h("td", null, badge(d.parse_status.replace(/_/g, " "), stCls)), h("td", { text: d.block_count }), h("td", { text: (d.asset_ids || []).length }),
+        h("td", null, s), h("td", null, badge(d.parse_status === "image_review_pending" ? "image not read yet" : d.parse_status.replace(/_/g, " "), stCls),
+          ocrNote.length ? h("div", { class: "small muted", text: "OCR read " + ocrNote.join(", ") }) : null,
+          o.failed ? h("div", { class: "small error", text: o.failed + " could not be read" }) : null), h("td", { text: d.block_count }), h("td", { text: (d.asset_ids || []).length }),
         h("td", { class: "small", text: (d.issues || []).slice(0, 3).join(" | ") + ((d.issues || []).length > 3 ? " …" : "") }),
         h("td", { class: "small", text: when(d.uploaded_at) + " · " + d.uploaded_by }),
         h("td", null, h("button", { class: "btn small", text: "Content", onclick: function () { showBlocks(d); } }), " ",
@@ -425,7 +434,7 @@
     var b = openPanel(d.filename);
     api("GET", A("/documents/" + d.document_id + "/blocks")).then(function (blocks) {
       clear(b).appendChild(h("p", { class: "muted", text: blocks.length + " extracted passages (what the model can read)." }));
-      blocks.slice(0, 400).forEach(function (x) { b.appendChild(h("div", { class: "evblock" }, h("div", { class: "loc", text: x.block_id + " · " + x.kind + " · " + fmt(x.locator) }), h("pre", { text: x.text }))); });
+      blocks.slice(0, 400).forEach(function (x) { b.appendChild(h("div", { class: "evblock" }, h("div", { class: "loc" }, x.block_id + " · " + x.kind + " · " + fmt(x.locator) + " ", x.kind === "ocr_text" ? ocrBadge() : null), h("pre", { text: x.text }))); });
       if (blocks.length > 400) b.appendChild(h("p", { class: "muted", text: "… " + (blocks.length - 400) + " more" }));
     }).catch(function (e) { clear(b).appendChild(h("p", { class: "error", text: e.message })); });
   }
@@ -434,23 +443,35 @@
   // processing
   // ---------------------------------------------------------------------------
   var ISRA_STAGES = [
-    ["full", "Run all", "Extraction → question answering → rules → risk assessment."],
-    ["extract", "1 · Extract facts", "LLM 1 reads every uploaded document and records atomic, cited facts."],
-    ["answer", "2 · Answer questions", "LLM 2 answers every template question from facts only (unknown when unsupported)."],
-    ["rules", "3 · Rules & valuation", "Deterministic Appendix 2 valuation, criticality and control applicability/validation."],
-    ["assess", "4 · Risk assessment", "LLM 3 drafts findings for Non-Compliant / routed controls with Impact & Likelihood."],
+    ["full", "Run all", "OCR → extraction → question answering → rules → risk assessment."],
+    ["ocr", "1 · Read images (OCR)", "The vision model transcribes uploaded images, scanned PDF pages and images inside documents."],
+    ["extract", "2 · Extract facts", "LLM 1 reads every uploaded document and records atomic, cited facts."],
+    ["answer", "3 · Answer questions", "LLM 2 answers every template question from facts only (unknown when unsupported)."],
+    ["rules", "4 · Rules & valuation", "Deterministic Appendix 2 valuation, criticality and control applicability/validation."],
+    ["assess", "5 · Risk assessment", "LLM 3 drafts findings for Non-Compliant / routed controls with Impact & Likelihood."],
     ["reassess", "Reassess stale", "Re-run LLM 3 only for stale findings and uncovered Non-Compliant controls."]];
   var PT_STAGES = [
-    ["prepare", "1 · Extract & build candidates", "Reads tester results/notes and lists finding CANDIDATES for confirmation (never from questionnaires)."],
+    ["ocr", "Read images (OCR)", "Transcribes screenshots, scanned PDF pages and images inside documents (step 1 also does this)."],
+    ["prepare", "1 · Extract & build candidates", "Reads images (OCR), then tester results/notes, and lists finding CANDIDATES for confirmation (never from questionnaires)."],
     ["candidates", "Rebuild candidates", "Regroup extracted testing facts into candidates (confirmed decisions are kept)."],
     ["scope", "2 · Scope & tools", "Fills the nine scope fields and lists tools actually stated in the evidence."],
     ["draft_all", "3 · Draft confirmed findings", "Drafts description, impact, OWASP and recommendation for each confirmed finding; tester ratings preserved."]];
-  var STAGE_LABEL = { full: "Run all steps", extract: "Extract facts", answer: "Answer questions", rules: "Rules & valuation", assess: "Risk assessment",
+  var STAGE_LABEL = { full: "Run all steps", ocr: "Read images (OCR)", extract: "Extract facts", answer: "Answer questions", rules: "Rules & valuation", assess: "Risk assessment",
     reassess: "Reassess stale findings", prepare: "Extract & build candidates", candidates: "Rebuild candidates", scope: "Scope & tools", draft_all: "Draft findings", draft: "Draft findings" };
   function stageName(x) { return STAGE_LABEL[x] || x; }
   var STAGE_KEY = { prepare: "extract", draft_all: "draft", full: "assess" };
   function stageSummary(key, rec, st) {
     var m = rec.meta || {};
+    if (key === "ocr") {
+      var parts = [];
+      if (m.pages_read) parts.push(m.pages_read + " scanned page(s)");
+      if (m.images_read) parts.push(m.images_read + " image(s)");
+      var line = parts.length ? "Read " + parts.join(" and ") : "Nothing new to read";
+      if (m.no_text) line += " · " + m.no_text + " without text";
+      if (m.failed) line += " · " + m.failed + " could not be read";
+      if (m.pending) line += " · " + m.pending + " still waiting";
+      return line;
+    }
     if (key === "extract") return (m.facts !== undefined ? m.facts + " facts read from the documents" : "") + (m.conflicts ? " · " + m.conflicts + " conflict(s) to resolve" : "");
     if (key === "answer") {
       var an = st.answers || {}, ids = Object.keys(an), n = ids.length;
@@ -472,7 +493,7 @@
     if (isra) {
       var fullRec = (st.stages || {}).assess;
       head.appendChild(h("div", { class: "row" }, h("button", { class: "btn primary big", text: "Run all steps", disabled: running, onclick: function () { startJob("full"); } }),
-        h("span", { class: "muted", text: "Reads the documents, answers the questions, applies the rules and drafts the findings. It takes a few minutes." })));
+        h("span", { class: "muted", text: "Reads the images (OCR) and the documents, answers the questions, applies the rules and drafts the findings. It takes a few minutes." })));
     } else {
       head.appendChild(h("p", { class: "muted", text: "Run the steps in order. Between step 1 and step 3, confirm the finding candidates on the “Finding candidates” tab - the report only contains what the tester confirms." }));
     }
@@ -502,7 +523,7 @@
     var t = h("table", { class: "data" }, h("tr", null, ["Fact", "Attribute", "Value", "Assertion", "Status", ""].map(function (x) { return h("th", { text: x }); })));
     facts.forEach(function (f) {
       t.appendChild(h("tr", null, h("td", { class: "mono", text: f.fact_id }), h("td", { class: "mono small", text: f.attribute || f.fact_type || "" }),
-        h("td", { text: fmt(f.value) }), h("td", { class: "small", text: f.assertion_type || "" }), h("td", { class: "small", text: f.status || "" }),
+        h("td", { text: fmt(f.value) }), h("td", { class: "small", text: f.assertion_type || "" }), h("td", { class: "small" }, f.status || "", f.from_ocr ? h("div", null, ocrBadge()) : null),
         h("td", null, evBtn([f.fact_id], [], f.fact_id))));
     });
     return t;
@@ -771,7 +792,8 @@
       t.appendChild(h("tr", null, h("td", { class: "mono", text: k.candidate_id }), h("td", null, h("strong", { text: k.name })),
         h("td", { class: "small", text: k.source }), h("td", null, badge(k.kind === "raw_alert" ? "raw tool alert" : "tester reported", k.kind === "raw_alert" ? "warn" : "info")),
         h("td", { class: "small", text: rt || "—" }),
-        h("td", { class: "small" }, (k.possible_duplicates || []).length ? h("div", { class: "flag", text: "Possible duplicate of " + k.possible_duplicates.join(", ") }) : null,
+        h("td", { class: "small" }, k.from_ocr ? h("div", { class: "flag", text: "Read from an image (OCR) - check the text against the screenshot" }) : null,
+          (k.possible_duplicates || []).length ? h("div", { class: "flag", text: "Possible duplicate of " + k.possible_duplicates.join(", ") }) : null,
           (k.stated_verification || []).length ? h("div", { text: "stated: " + k.stated_verification.join(", ") }) : null),
         h("td", null, badge(k.decision, dcls), k.decision_note ? h("div", { class: "small muted", text: k.decision_note }) : null),
         h("td", { style: "white-space:nowrap" }, evBtn(k.fact_ids, [], k.name), " ",
@@ -944,9 +966,27 @@
   // ---------------------------------------------------------------------------
   // PT: screenshots (manual association, no OCR)
   // ---------------------------------------------------------------------------
+  function ocrLine(a) {
+    var o = a.ocr;
+    if (!o) return h("div", { class: "small muted", text: "OCR: not read yet (run the Processing step)" });
+    var label = { done: "OCR: text read", no_text: "OCR: no text in this image", duplicate: "OCR: " + (o.detail || "duplicate"), skipped: "OCR: not read - " + (o.detail || ""), failed: "OCR failed - " + (o.detail || "") }[o.status] || o.status;
+    var line = h("div", { class: "small " + (o.status === "failed" ? "error" : "muted") }, label);
+    if (o.status === "done") {
+      line.appendChild(document.createTextNode(" · "));
+      line.appendChild(h("a", { href: "#", text: "show text", onclick: function (e) {
+        e.preventDefault();
+        var b = openPanel("Text read from " + a.asset_id);
+        api("GET", A("/documents/" + a.document_id + "/blocks")).then(function (blocks) {
+          clear(b).appendChild(h("p", { class: "muted", text: "Transcribed by the vision model - check it against the image." }));
+          blocks.filter(function (x) { return (x.locator || {}).asset_id === a.asset_id; }).forEach(function (x) { b.appendChild(h("div", { class: "evblock" }, h("div", { class: "loc", text: x.block_id }), h("pre", { text: x.text }))); });
+        }).catch(function (err) { clear(b).appendChild(h("p", { class: "error", text: err.message })); });
+      } }));
+    }
+    return line;
+  }
   function tabImages(c, st) {
     var fs = ((st.pt || {}).findings || []).filter(function (f) { return !f.removed; });
-    c.appendChild(h("div", { class: "card" }, h("p", { class: "muted", text: "Images from uploaded documents and screenshot files. Images are not read automatically (no OCR): link each screenshot to its finding and write the caption. Only linked screenshots with purpose “finding evidence” are printed under their finding." })));
+    c.appendChild(h("div", { class: "card" }, h("p", { class: "muted", text: "Images from uploaded documents and screenshot files. Their text is read by OCR in the Processing step and used as evidence; linking a screenshot to its finding and writing the caption stays with the tester. Only linked screenshots with purpose “finding evidence” are printed under their finding." })));
     var assets = st.assets || [];
     if (!assets.length) { c.appendChild(h("div", { class: "card muted", text: "No images uploaded." })); return; }
     var docs = {}; (st.documents || []).forEach(function (d) { docs[d.document_id] = d; });
@@ -956,6 +996,7 @@
       var cap = h("input", { type: "text", value: a.caption || "", placeholder: "Caption written by the tester" });
       c.appendChild(h("div", { class: "card compact row" }, h("img", { class: "thumb", alt: a.asset_id, src: backend(A("/assets/" + a.asset_id)) }),
         h("div", { style: "flex:1;min-width:300px" }, h("div", { class: "small muted", text: a.asset_id + " · from " + ((docs[a.document_id] || {}).filename || a.document_id) + " · " + fmt(a.anchor) }),
+          ocrLine(a),
           h("div", { class: "grid2" }, field("Purpose", purpose), field("Finding", fsel)), field("Caption", cap),
           h("div", { class: "row", style: "margin-top:6px" }, h("button", { class: "btn small primary", text: "Save", onclick: function () {
             post("/assets/" + a.asset_id, { purpose: purpose.value, finding_id: fsel.value, caption: cap.value }, "Saved").catch(function (e) { toast(e.message, true); });

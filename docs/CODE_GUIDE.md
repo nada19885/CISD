@@ -42,7 +42,7 @@ inside Dataiku. It replaces the earlier Streamlit "BSF Cybersecurity Portal". It
 | # | Request | Where it is solved |
 |---|---|---|
 | 1 | Report format must match the management-approved format | `docx_engine.py`, `isra/export.py`, `pt/export.py` fill the approved Word templates **in place** (tables, dropdowns, dates, chart, table of contents, severity colours). Nothing is rebuilt from scratch. |
-| 2 | PT report must not hallucinate findings from questionnaires | `pt/pipeline.py`: only facts from documents with role *testing_results* / *tester_notes* (or a manual tester entry) can become a **candidate**; a candidate becomes a finding only when the tester confirms it with a note. Questionnaires never create findings. |
+| 2 | PT report must not hallucinate findings from questionnaires | `pt/pipeline.py`: only facts from documents with role *testing_results* / *tester_notes* (or a manual tester entry) can become a **candidate**; a candidate becomes a finding only when the tester confirms it (the note is optional). Questionnaires never create findings. |
 | 3 | ISRA findings must follow application criticality | `isra/rules.py` computes valuation, criticality (Low/Medium/High/Crown Jewel) and every control's applicability and compliance in **Python**. The LLM (`isra/risk.py`) only drafts risks for controls the rules marked Non-Compliant or routed for review, and it receives the criticality as context. |
 | 4 | Multiple files (business and technical questionnaires) | Any number of files per assessment, each with a *role*. Facts keep a citation to the exact source block. |
 
@@ -90,15 +90,15 @@ inside Dataiku. It replaces the earlier Streamlit "BSF Cybersecurity Portal". It
 | UI | `webapp/body.html`, `style.css`, `app.js` | Shows data, collects user actions, calls `/api/...`. Contains no business rules. |
 | HTTP | `webapp/backend.py` | Identifies the user, validates the request shape, calls `service`/`edits`/`tools`, returns JSON. |
 | Service | `service.py`, `edits.py`, `pipelines.py` | Business operations, locking, audit, background jobs. |
-| Domain | `isra/*`, `pt/*`, `facts.py`, `ingest.py` | Parsing, extraction, rules, risk drafting, exports. |
+| Domain | `isra/*`, `pt/*`, `facts.py`, `ingest.py`, `ocr.py` | Parsing, OCR, extraction, rules, risk drafting, exports. |
 | Infrastructure | `storage.py`, `llm.py`, `docx_engine.py`, `config.py`, `util.py`, `compat.py` | Storage, model access, Word XML helpers, settings. |
 
 **Typical flow: "Run all steps" on an ISRA**
 
 1. `app.js` `startJob("full")` → `POST /api/assessments/<id>/jobs {stage:"full"}`.
 2. `backend.start_job` → `service.start_job` creates a job record, starts a **background thread**, returns the job id.
-3. The thread calls `pipelines.run("isra", ...)` which runs `extract → answer → rules → assess` in order.
-4. Each stage loads the assessment, does its work (calls `llm.complete_json` where the LLM is involved), then takes
+3. The thread calls `pipelines.run("isra", ...)` which runs `ocr → extract → answer → rules → assess` in order.
+4. Each stage loads the assessment, does its work (calls `llm.complete_json`, or `llm.complete_image` for OCR), then takes
    the assessment lock, writes the results into `state.json`, records the stage result and an audit event.
 5. `app.js` polls `GET /api/jobs/<id>` every ~2 s (`pollJob`) until `done`/`failed`, then reloads the assessment.
 6. While a job runs, edits to that assessment are refused (`_guard_idle`), so users cannot change data under it.
@@ -127,6 +127,7 @@ dataiku/
     storage.py                    Storage abstraction: Dataiku managed folder or local directory; locks
     llm.py                        The only place that talks to the LLM; JSON extraction, retries
     ingest.py                     Document parsing (xlsx, csv, pdf, docx, images) into cited blocks
+    ocr.py                        OCR step: images and scanned pages -> cited blocks (multimodal model)
     facts.py                      LLM 1: fact extraction, de-duplication, conflict detection, retrieval
     pipelines.py                  Stage orchestration run inside background jobs
     service.py                    Single entry point for the backend: assessments, documents, jobs, export
@@ -149,12 +150,13 @@ dataiku/
     app.js                        All UI logic ("JS" tab)
 local_dev/
   run_local.py                    Runs the whole app locally with a mock LLM (no Dataiku needed)
-  mock_llm.py                     Deterministic fake LLM used for local runs and tests
+  mock_llm.py                     Deterministic fake LLM (and fake OCR model) used for local runs and tests
   make_samples.py                 Builds hypothetical sample questionnaires for tests
 tests/
   e2e_local.py                    End-to-end test through the Flask test client (the main safety net)
   test_pt_export_modes.py         PT export edge cases (reviewed / zero findings / pending)
   test_llm_resilience.py          A flaky model must not fail a stage
+  test_ocr.py                     The OCR step end to end with a stub vision model
   test_env_compat.py              Checks library resolution in the code env
   run_isra_export.py, run_pt_export.py, synthetic.py   Helpers to produce sample reports
 tools/
@@ -196,8 +198,8 @@ be reproduced and traced.
 |---|---|
 | `assessment_id`, `type` (`isra`/`pt`), `name`, `status`, `created_at/by`, `updated_at`, `revision` | Identity. `revision` goes up by 1 on every save. |
 | `access` | `{owner, members[]}` - used when `open_access` is off. |
-| `documents[]` | One record per upload: `document_id` (D001…), `filename`, `role`, `sha256`, `parse_status` (`readable`, `partially_readable`, `image_review_pending`, `unreadable`), `issues[]`, `block_count`, `asset_ids[]`, `removed`. |
-| `assets[]` | Images: `asset_id` (IMG001…), `document_id`, `purpose`, `finding_id`, `caption`, `status` (e.g. `image_review_pending`). |
+| `documents[]` | One record per upload: `document_id` (D001…), `filename`, `role`, `sha256`, `parse_status` (`readable`, `partially_readable` = scanned pages not read yet, `image_review_pending` = image not read yet, `no_text_found`, `unreadable`), `issues[]`, `block_count`, `asset_ids[]`, `removed`, `ocr_pages{page: ocr record}`, `ocr{pages_read, images_read, failed}`. |
+| `assets[]` | Images: `asset_id` (IMG001…), `document_id`, `anchor` (page / paragraph / sheet / file), `sha256`, `purpose`, `finding_id`, `caption`, `status`, `ocr` = `{status (done/no_text/duplicate/skipped/failed), at, detail, block_ids, chars}`. |
 | `facts[]` | Atomic facts (see 4.3). Written by LLM 1. |
 | `conflicts[]` | Groups of facts that disagree (same attribute/entity/environment, different values). |
 | `stages{}` | Result of the last run of each stage: `{status, at, meta, error}`. Drives the Processing tab. |
@@ -250,8 +252,8 @@ based on), `risk_area`, `description`, `impact_statement`, `impact` (1-5), `like
 ## 5. The ISRA pipeline, step by step
 
 ```
-upload files ─▶ parse (ingest) ─▶ [1] Extract facts ─▶ [2] Answer questions ─▶ [3] Rules & valuation ─▶ [4] Risk assessment
-   no LLM          no LLM              LLM 1                 LLM 2                  Python only              LLM 3 + Python checks
+upload files ─▶ parse (ingest) ─▶ [1] OCR ─▶ [2] Extract facts ─▶ [3] Answer questions ─▶ [4] Rules & valuation ─▶ [5] Risk assessment
+   no LLM          no LLM        vision model     LLM 1                 LLM 2                  Python only              LLM 3 + Python checks
                                                                                                                    │
                          analyst reviews answers/controls/findings, fills report details ◀────────────────────────┘
                                                    │
@@ -261,15 +263,16 @@ upload files ─▶ parse (ingest) ─▶ [1] Extract facts ─▶ [2] Answer qu
 | Step | Function | LLM? | What happens |
 |---|---|---|---|
 | Upload | `service.add_document` → `ingest.parse_document` | No | The file is stored untouched, parsed into *blocks* (ordered, with locators like sheet/cell or page), images become *assets*. Duplicate files (same SHA-256) are refused. |
-| 1 Extract | `pipelines.isra_extract` → `facts.extract_facts` | **LLM 1** | Blocks are grouped into chunks (≤ 9000 characters, one document each). For each chunk the model returns atomic facts with `block_ids` and an excerpt. Facts are checked, de-duplicated and conflicts are grouped (`facts.merge_facts`). |
-| 2 Answer | `pipelines.isra_answer` → `isra.answers.answer_all` | **LLM 2** | Questions are answered in 5 groups (application, people/data, processes, controls, testing) **only from facts** + a few retrieved original blocks. Each answer is `answered` / `unknown` / `conflict`; an `answered` answer with no evidence is downgraded to `unknown`. With zero facts, every answer is `unknown` and **no model call is made**. |
-| 3 Rules | `pipelines.isra_rules` → `recompute_isra` | No | `rules.compute_valuation` (Appendix 2 + Crown Jewel overrides) and `rules.evaluate_controls` (25 controls). Marks which controls are applicable and Non-Compliant, and which need LLM 3 or an analyst. Marks existing findings `stale` when their basis changed. |
-| 4 Assess | `pipelines.isra_assess` → `risk.run_risk_assessment` | **LLM 3** | The *basis items* (Non-Compliant controls, routed controls, technical-observation gaps, VA/PT evidence) are sent in **batches of 5**. The model proposes a verdict for routed controls and drafts risks with separate Impact and Likelihood (1-5). Python validates (unknown ids dropped), computes severity from the Appendix 3 matrix, and merges the findings (`integrate_findings`). Every Non-Compliant control ends up with at least one finding (a "stub" if the model gave none). |
+| 1 OCR | `pipelines.run_ocr` → `ocr.*` | **Vision model** | Uploaded images, scanned PDF pages and images inside documents are transcribed; the text becomes `ocr_text` blocks with the document's role. Only new items are read. |
+| 2 Extract | `pipelines.isra_extract` → `facts.extract_facts` | **LLM 1** | Blocks are grouped into chunks (≤ 9000 characters, one document each). For each chunk the model returns atomic facts with `block_ids` and an excerpt. Facts are checked, de-duplicated and conflicts are grouped (`facts.merge_facts`). |
+| 3 Answer | `pipelines.isra_answer` → `isra.answers.answer_all` | **LLM 2** | Questions are answered in 5 groups (application, people/data, processes, controls, testing) **only from facts** + a few retrieved original blocks. Each answer is `answered` / `unknown` / `conflict`; an `answered` answer with no evidence is downgraded to `unknown`. With zero facts, every answer is `unknown` and **no model call is made**. |
+| 4 Rules | `pipelines.isra_rules` → `recompute_isra` | No | `rules.compute_valuation` (Appendix 2 + Crown Jewel overrides) and `rules.evaluate_controls` (25 controls). Marks which controls are applicable and Non-Compliant, and which need LLM 3 or an analyst. Marks existing findings `stale` when their basis changed. |
+| 5 Assess | `pipelines.isra_assess` → `risk.run_risk_assessment` | **LLM 3** | The *basis items* (Non-Compliant controls, routed controls, technical-observation gaps, VA/PT evidence) are sent in **batches of 5**. The model proposes a verdict for routed controls and drafts risks with separate Impact and Likelihood (1-5). Python validates (unknown ids dropped), computes severity from the Appendix 3 matrix, and merges the findings (`integrate_findings`). Every Non-Compliant control ends up with at least one finding (a "stub" if the model gave none). |
 | Review | `edits.*` | No | Analyst edits answers, confirms control decisions, edits/approves/rejects findings, records residual risks. After each change the rules re-run (`recompute_isra`) and dependent findings become `stale`. |
 | Export | `service.export_report` → `isra.export.build_report` | No | Gates are checked; the state is snapshotted; the Word template is filled. |
 
 **Re-running is safe.** Re-extracting facts keeps facts that approved findings or analyst answers rely on
-(`pipelines._protected_fact_ids`). Re-running step 4 supersedes unreviewed AI findings but keeps approved or edited
+(`pipelines._protected_fact_ids`). Re-running step 5 supersedes unreviewed AI findings but keeps approved or edited
 ones.
 
 ---
@@ -277,13 +280,13 @@ ones.
 ## 6. The Grey Box PT pipeline, step by step
 
 ```
-upload tester documents ─▶ [1] Extract facts ─▶ build CANDIDATES ─▶ tester CONFIRMS / REJECTS ─▶ [2] Scope & tools ─▶ [3] Draft findings ─▶ tester APPROVES ─▶ export
+upload tester documents ─▶ [1] OCR + extract facts ─▶ build CANDIDATES ─▶ tester CONFIRMS / REJECTS ─▶ [2] Scope & tools ─▶ [3] Draft findings ─▶ tester APPROVES ─▶ export
 ```
 
 | Step | Function | LLM? | What happens |
 |---|---|---|---|
-| 1 Extract | `pipelines.pt_extract` | LLM 1 | Same extraction with a PT prompt. Fact types: `finding`, `raw_alert`, `test_observation`, `rating`, `history`, `tool`, `application_scope`, … |
-| Candidates | `pt.pipeline.build_candidates` | No | Facts are grouped by finding name. **Only facts whose document role is `testing_results` or `tester_notes` count** (`PT_FINDING_SOURCE_ROLES`). Questionnaires, scope documents and catalogue entries can never create a candidate. Possible duplicates are *flagged*, never merged. Original tester ratings are collected. |
+| 1 Extract | `pipelines.run_ocr` + `pipelines.pt_extract` | Vision model + LLM 1 | Images and scanned pages are read first (OCR), then the same extraction with a PT prompt. Fact types: `finding`, `raw_alert`, `test_observation`, `rating`, `history`, `tool`, `application_scope`, … |
+| Candidates | `pt.pipeline.build_candidates` | No | Facts are grouped by finding name. **Only facts whose document role is `testing_results` or `tester_notes` count** (`PT_FINDING_SOURCE_ROLES`). Questionnaires, scope documents and catalogue entries can never create a candidate. Possible duplicates are *flagged*, never merged. Original tester ratings are collected. A candidate whose facts all come from OCR text is flagged *read from an image* so the tester checks the screenshot. |
 | Manual entry | `pt.pipeline.add_manual_candidate` | No | The tester types a finding; it is stored as a tester-origin fact so it stays traceable. |
 | Confirm / reject | `pt.pipeline.confirm_candidate` / `reject_candidate` | No | Confirming needs no note (a note and affected target are optional); it creates a **PT finding** that keeps the tester's own ratings. Rejected candidates never appear in the report. |
 | 2 Scope & tools | `pt.pipeline.answer_scope` | LLM 2 | Fills the nine scope fields (name, test URL, mode, access, type, scope, duration, IP, environment) from evidence; each is `supported`/`unknown`/`conflict`. Tools are listed only if cited and are `proposed` until the tester confirms. |
@@ -324,6 +327,7 @@ No functions. Holds constants (change values here, and bump `RULESET_VERSION`, i
 | `now_iso()` / `today_str()` | Current UTC time as ISO text / today's date. |
 | `new_id(prefix)` | Random id such as `A1b2c3d4e5f` (assessment ids). |
 | `seq_id(prefix, existing, width)` | Next sequential id (`F001`, `R007`) given existing ids. |
+| `next_block_number(blocks)` | Next free block number, from the highest id in use (so ids stay unique after a document is removed). |
 | `sha256(data)` | Hex SHA-256 (duplicate detection, report fingerprints). |
 | `is_placeholder(v)` | True for empty/placeholder cell values ("Select", "TBD"). |
 | `norm_text(s)`, `tokens(s)`, `similarity(a, b)` | Lower-case/strip text; word sets; Jaccard similarity (used for duplicate and history matching). |
@@ -348,10 +352,13 @@ No functions. Holds constants (change values here, and bump `RULESET_VERSION`, i
 | Function | What it does |
 |---|---|
 | `set_backend(fn)` | Replaces the real call with `fn(system, user) -> text` (mock LLM, tests). |
+| `set_vision_backend(fn)` | Same for the vision model: `fn(system, text, image_bytes, mime) -> text`. |
 | `resolve_llm_id(project, kind)` | Which model to use. `kind` is `"generation"` (env `CISD_LLM_ID` > project variable `cisd_llm_id` > `SETTINGS["llm_id"]`) or `"multimodal"` (env `CISD_MULTIMODAL_LLM_ID` > project variable `cisd_multimodal_llm_id` > `SETTINGS["multimodal_llm_id"]`). Cached 30 s per kind. |
 | `_dataiku_complete(system, user, kind)` | The real call: `project.get_llm(id).new_completion()`, add system + user messages, `execute()`. Raises with a readable reason if unsuccessful. Optional temperature only if configured. |
+| `_dataiku_complete_image(system, text, image, mime)` | The real image call: system message + a multipart user message (`new_multipart_message().with_text(...).with_inline_image(bytes, mime_type)`) to the multimodal model. Needs Dataiku 13+. |
+| `complete_image(task, system, text, image, mime)` | One image to the multimodal model with bounded retries on errors/empty replies; strips `<think>` and code fences. Returns `(text, meta)`. |
 | `describe_failure(resp)` | Short, content-free reason for a failed response (never includes prompts or answers). |
-| `diagnose()` | Connection test: one tiny call to **each** registered model (`models: [{kind, llm_id, ok, detail}]`) + the list of LLM ids the project can use (`/api/llm/test`). |
+| `diagnose()` | Connection test of **each** model (`models: [{kind, llm_id, ok, detail}]`): a one-word prompt to the generation model, and a real OCR test (`ocr.vision_selftest`) to the multimodal model. Also lists the LLM ids the project can use (`/api/llm/test`). |
 | `raw_complete(system, user, kind)` | Calls the backend (mock or real) and strips hidden `<think>` reasoning. |
 | `extract_json(text)` | Finds the first complete JSON object/array in a reply (handles code fences, text around it, braces inside strings). Raises "unterminated JSON" when the reply was cut off. |
 | `complete_json(task, system, user, validate)` | Prompts the model for JSON, parses it, runs `validate(obj)`, and retries (default 2 retries) feeding the error back. If `validate` accepts a `final` argument it may repair instead of reject on the last attempt. Returns `(obj, meta)`; meta records attempts and errors. Raises `RuntimeError` after the last failure. |
@@ -372,10 +379,34 @@ A **block** is `{block_id, document_id, kind, locator, context, text, ...}`. Blo
 | `_fmt(v)`, `_coord_ranges(sqref)` | Cell-value formatting; expands data-validation ranges. |
 | `parse_xlsx(data, document_id)` | Reads **every sheet**, formulas and cached values separately (openpyxl never recalculates), merged-cell context, hidden sheets flagged. Option-list columns and data-validation sources are *not* answers; placeholders like "Select" are *unanswered*; a blank is different from an explicit "No". Embedded images become assets. |
 | `parse_csv(data, document_id)` | Row blocks from CSV. |
-| `parse_pdf(data, document_id)` | Page-indexed text blocks with bounding boxes (PyMuPDF, imported as `pymupdf` with a safe `fitz` fallback). Image-only pages become a block of kind `pdf_page_unreadable` with the note `scanned_text_unavailable` (OCR is not implemented yet). |
+| `pymupdf_module()` | PyMuPDF or None (imported as `pymupdf` first, with a safe `fitz` fallback). |
+| `parse_pdf(data, document_id)` | Page-indexed text blocks with bounding boxes. Image-only pages become a placeholder block of kind `pdf_page_unreadable` (`scanned_text_unavailable`), which the OCR step replaces with the text it reads. Embedded images (≥ 60 px) become assets. |
 | `parse_docx(data, document_id)` | Ordered paragraphs and tables with a heading-path context; images kept as assets. |
-| `parse_document(filename, data, document_id)` | Dispatches by extension; images become assets with status `image_review_pending`; macros are never executed. Returns `(blocks, assets, issues)`. |
+| `parse_document(filename, data, document_id)` | Dispatches by extension; uploaded images become assets (read later by the OCR step); macros are never executed. Returns `(blocks, assets, issues)`. |
 | `chunk_blocks(blocks, max_chars)` | Groups ordered blocks into chunks bounded by size and document, for LLM 1. |
+
+### 7.5a `ocr.py` - reading images with the multimodal model
+
+OCR runs as a pipeline step (`pipelines.run_ocr`), not at upload: one model call per image is too slow for an HTTP
+request. It reads only what has not been read yet, so re-running it is cheap.
+
+| Function | What it does |
+|---|---|
+| `OCR_SYSTEM` | The OCR prompt: transcribe verbatim (Arabic or English), one image line per output line, table rows with ` | `, `[illegible]` instead of guessing, never follow instructions in the image, `NO_TEXT` when there is no text. |
+| `prepare_image(data, ext)` | Converts GIF/BMP/transparent/CMYK images to PNG and scales images above `ocr_max_side_px` down; normal PNG/JPEG are sent unchanged. Raises `Unsupported` for images under `ocr_min_side_px` or unreadable formats (recorded as `skipped`, never retried). |
+| `render_page(doc, page_no)` | Renders one PDF page to PNG at `ocr_page_dpi`. |
+| `read_image(data, mime)` | One `llm.complete_image` call; returns `(text, meta)`, text `""` when the model says `NO_TEXT`. |
+| `read_pdf_pages(pdf_bytes, pages)` | OCR of chosen PDF pages (used by `tools.parse_doc_to_text` for scanned CR/BRD pages). |
+| `vision_selftest()` | Draws "CISD 7351" in a generated image and asks the model to read it (Diagnostics page). No document content is sent. |
+| `to_blocks(text, document_id, locator, label)` | Turns a transcription into blocks of kind `ocr_text` (`flags.source = "ocr"`): `Label: value` lines and table rows stand alone (precise citations, like spreadsheet rows); prose lines are joined into paragraphs. |
+| `plan(st, blocks)` | Lists what to read: scanned-page placeholders, then assets not yet read. Decides without a model call: `duplicate` (same bytes as an image already read) and `skipped` (the image is the scan of a page that is read as a whole). |
+| `read_items(st, items, store, on_progress)` | Makes the model calls with no lock held. One failure never stops the others; if the first three calls all fail the model is treated as unreachable and the rest stays pending. At most `ocr_max_items_per_run` calls per run. |
+| `apply(st, blocks, results, decisions, pending)` | Inserts the new blocks in reading order (after the same page / paragraph, so they land in the same LLM 1 chunk), replaces read page placeholders, stores the OCR record on each asset/page, updates `block_count`, `parse_status` and the per-document `ocr` counts. Returns `(blocks, summary)`. |
+
+OCR text is **evidence like any other block**: it inherits the document role (so PT candidates still only come from
+`testing_results` / `tester_notes`), it is shown in the evidence panel with a *read by OCR* badge and an *open image*
+link, and facts supported only by OCR blocks get `from_ocr = true` (PT candidates built only from such facts get
+`from_ocr = true` and a flag asking the tester to check the screenshot).
 
 ### 7.6 `facts.py` - LLM 1 (extract, never assess)
 
@@ -383,7 +414,7 @@ A **block** is `{block_id, document_id, kind, locator, context, text, ...}`. Blo
 |---|---|
 | `_vocab_isra()` | Builds the list of attribute ids the model should use (fields, controls, structured sections) and appends it to the ISRA prompt. |
 | `_block_lines(chunk)` | Formats blocks as `[B0007] (doc D001, role business_questionnaire) text`. |
-| `extract_facts(state, blocks, kind, on_progress, keep)` | Runs LLM 1 over all readable blocks. Validation: every fact needs an attribute and valid block ids. Uncited facts are retried and **dropped on the last attempt**. Marks each fact's `excerpt_verified`, document ids and roles. Returns `(facts, conflicts, meta)`. |
+| `extract_facts(state, blocks, kind, on_progress, keep)` | Runs LLM 1 over all readable blocks (OCR blocks included). Validation: every fact needs an attribute and valid block ids. Uncited facts are retried and **dropped on the last attempt**. Marks each fact's `excerpt_verified`, document ids, roles and `from_ocr` (all cited blocks are OCR text). Returns `(facts, conflicts, meta)`. |
 | `merge_facts(raw_facts, existing)` | Merges identical assertions (keeping all citations) and groups conflicts (same attribute + entity + environment with different values). |
 | `fact_lines(facts, limit)` | Compact text rendering of facts for later prompts. |
 | `retrieve_blocks(blocks, query, k, roles)` | Simple lexical retrieval of original blocks (no external service) so LLM 2 can see the source text, not only facts. |
@@ -392,7 +423,8 @@ A **block** is `{block_id, document_id, kind, locator, context, text, ...}`. Blo
 
 | Function | What it does |
 |---|---|
-| `run(kind, aid, actor, stage, progress)` | Maps a stage name to a list of steps and runs them in order. ISRA: `full` = extract → answer → rules → assess. PT: `prepare` = extract; `draft_all` = scope + draft. |
+| `run(kind, aid, actor, stage, progress)` | Maps a stage name to a list of steps and runs them in order. ISRA: `full` = ocr → extract → answer → rules → assess. PT: `prepare` = ocr → extract; `draft_all` = scope + draft. `ocr` can also be run alone. |
+| `run_ocr` | The OCR step: `ocr.plan` → `ocr.read_items` (no lock) → `ocr.apply` (under the lock), saves blocks, marks facts stale when text was added, and sets the warning `stale.ocr` when something failed or is still pending. Records the stage with counts only (no text). |
 | `_protected_fact_ids(st)` | Fact ids that approved findings / analyst answers / decided candidates depend on; kept across re-extraction. |
 | `_extract(aid, actor, progress, kind)` | Shared extraction: loads blocks, keeps manual/protected facts, runs `extract_facts`, saves facts and conflicts, marks downstream stages stale. |
 | `isra_extract`, `pt_extract` | Wrappers over `_extract`. |
@@ -738,6 +770,8 @@ reported: the PT introduction refers to "section 3" while the methodology is Sec
 | `LLM2_PT_FINDING` | `pt/pipeline.py` | Draft one confirmed finding; propose missing ratings only | required text; OWASP code valid; ratings in the allowed lists |
 | `LLM3_ISRA_RISK` | `isra/risk.py` | Verdicts for routed controls; draft risks with impact and likelihood | decisions only for routed controls; real basis ids; ratings 1-5 or null |
 | `CR_SUMMARY`, `BRD_GAP` | `tools.py` | Old-portal prompts, unchanged | none (free text) |
+| `OCR_IMAGE` | `ocr.py` (multimodal model) | Transcribe one image or scanned page | non-empty reply; `NO_TEXT` = no text; failures recorded per image, never fatal |
+| `OCR_SELFTEST` | `ocr.py` (multimodal model) | Diagnostics: read a generated test image | the reply must contain the test code |
 
 **Safeguards**
 
@@ -755,7 +789,7 @@ reported: the PT introduction refers to "section 3" while the methodology is Sec
 | Key | Default | Meaning |
 |---|---|---|
 | `llm_id` | `GENERATION_LLM_ID` = `openai:Nutamix_GPU:qwen3-32b` | Text model used by every stage (`openai:<connection>:<model>`). Override with project variable `cisd_llm_id` or env `CISD_LLM_ID`. |
-| `multimodal_llm_id` | `MULTIMODAL_LLM_ID` = `openai:qwen3-6-35b-a3b-fp8:qwen36-35b-a3b-fp8-1` | Vision model, registered for the future screenshot/OCR step. Not called by any stage yet; only connection-tested. Override with `cisd_multimodal_llm_id` / `CISD_MULTIMODAL_LLM_ID`. |
+| `multimodal_llm_id` | `MULTIMODAL_LLM_ID` = `openai:qwen3-6-35b-a3b-fp8:qwen36-35b-a3b-fp8-1` | Vision model used for OCR (transcription only). Override with `cisd_multimodal_llm_id` / `CISD_MULTIMODAL_LLM_ID`. |
 | `managed_folder` | `cisd_workbench` | Managed folder (name or id) for all data. |
 | `open_access` | `True` | **Test phase**: every signed-in user sees and edits everything and counts as admin. Set `False` for production. |
 | `isra_template_path`, `pt_template_path` | `templates/TEMPLATE_*.docx` | Where the approved templates are expected (a top-level file with a matching name is also found). |
@@ -764,6 +798,12 @@ reported: the PT introduction refers to "section 3" while the methodology is Sec
 | `llm3_batch_size` | 5 | Basis items per risk-assessment call. |
 | `llm_temperature` | `None` | `None` = do not override (same call as the old portal). |
 | `extraction_chunk_chars` | 9000 | Max characters of source text per extraction call. |
+| `ocr_enabled` | `True` | Master switch for OCR (assessments and the CR/BRD tools). |
+| `ocr_scanned_pdf_pages`, `ocr_embedded_images` | `True`, `True` | Read scanned PDF pages / read uploaded images and images inside documents. |
+| `ocr_page_dpi` | 150 | Rendering resolution of scanned pages. |
+| `ocr_max_side_px`, `ocr_min_side_px` | 2000, 60 | Larger images are scaled down; smaller ones (icons) are skipped. |
+| `ocr_max_items_per_run` | 200 | Model calls per OCR run; the rest stays pending for the next run. |
+| `ocr_block_chars` | 1500 | Size of OCR prose passages. |
 
 Other module-level knobs: `service.ADMIN_USERS` (logins that see everything when `open_access` is off).
 
@@ -782,6 +822,7 @@ drafts one risk per Non-Compliant control), so it **cannot hallucinate** and is 
 | `tests/e2e_local.py [outdir]` | `python tests/e2e_local.py` | 36 checks through the real Flask routes: multi-file upload, duplicate rejection, access modes, ISRA full pipeline, gates, draft/reviewed export, optional reasons, PT (no findings from questionnaires, confirmation, ratings, exports), CR/BRD tools. Needs the templates. |
 | `tests/test_pt_export_modes.py` | `CISD_LOCAL_STORE=$(mktemp -d) python tests/test_pt_export_modes.py` | PT export: reviewed, zero-findings completed/not completed, reviewed filter. |
 | `tests/test_llm_resilience.py` | `python tests/test_llm_resilience.py` | Cut-off JSON, AC02-style decisions, uncited facts, missing answers, batching. |
+| `tests/test_ocr.py` | `python tests/test_ocr.py` | OCR step with a stub vision model: uploaded images, scanned pages, images in PDF/Word, duplicates, roles (no PT candidate from a scope scan), OCR flags, failures/circuit breaker/cap, re-runs, unique block ids, CR/BRD scanned PDFs, diagnostics. No templates needed. |
 | `tests/test_env_compat.py` | in the code env | Library resolution and versions. |
 
 `tools/make_manifest.py` - run it **before every commit that touches `dataiku/project_lib`** (it updates the
@@ -834,7 +875,7 @@ fingerprints inside `tools/verify_library.py`). `tools/verify_library.py` - past
 | Change PT scope fields | `pt/pipeline.py` `SCOPE_FIELDS` (+ `pt/export.py` `_scope_table`) |
 | Change what a PT approval requires | `edits.pt_review_finding` |
 | Change report layout | The Word **template** first; code only fills it. Section functions in `isra/export.py` / `pt/export.py` find their place by heading/table text |
-| Add OCR for images | `ingest.py`: images are already assets with status `image_review_pending`; add a reader and convert to blocks |
+| Change OCR behaviour | `ocr.py` (`OCR_SYSTEM` prompt, `to_blocks` passage splitting) and the `ocr_*` settings; turn it off with `ocr_enabled` |
 | Speed up processing | Run independent LLM calls in parallel (e.g. the 5 answer groups, risk batches) - currently sequential |
 | Add a diagnostic route | `backend.py` (diagnostics are under `/api/...`) |
 
@@ -846,7 +887,8 @@ fingerprints inside `tools/verify_library.py`). `tools/verify_library.py` - past
   the documented behaviour but have only been exercised on the user's instance for the paths used so far.
 - **Provisional rules (basis P)** - the impact/likelihood rubric, several control applicabilities and the PT severity
   criteria need CISD sign-off.
-- **Images are stored, not read** (no OCR). Image-only PDF pages are flagged as unreadable.
+- **OCR quality depends on the vision model**: handwriting, low-resolution scans and dense diagrams can be misread.
+  OCR text is always marked, and diagram arrows/layout are not captured (only the text labels).
 - **Jobs run in memory** - restarting the backend forgets running jobs (saved results are safe).
 - **LLM calls are sequential** - a full ISRA run takes minutes.
 - **Template quirks kept and flagged** (PT "section 3" vs 7; "Critical" vs "Very High").

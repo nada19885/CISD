@@ -27,8 +27,9 @@ def create_app(store_dir, user="analyst1", mock=True):
     from cisd.config import SETTINGS
     storage.set_store(storage.LocalStore(store_dir))
     if mock:
-        from mock_llm import mock_complete
+        from mock_llm import mock_complete, mock_vision
         llm.set_backend(mock_complete)
+        llm.set_vision_backend(mock_vision)
     store = storage.get_store()
     for kind, path in (("ISRA", SETTINGS["isra_template_path"]), ("PT", SETTINGS["pt_template_path"])):
         src = os.path.join(HERE, f"TEMPLATE_{kind}.docx")

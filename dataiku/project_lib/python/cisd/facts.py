@@ -109,6 +109,8 @@ def extract_facts(state, blocks, kind, on_progress=None, keep=None):
             f["excerpt_verified"] = excerpt_supported(f.get("excerpt"), text)
             f["document_ids"] = sorted({by_id[x]["document_id"] for x in f["block_ids"]})
             f["roles"] = sorted({by_id[x].get("role", "") for x in f["block_ids"]})
+            # read only from images: reviewers check it against the image (OCR can misread characters)
+            f["from_ocr"] = all((by_id[x].get("flags") or {}).get("source") == "ocr" for x in f["block_ids"])
             raw_facts.append(f)
         if on_progress:
             on_progress(i + 1, len(chunks))
@@ -129,9 +131,10 @@ def merge_facts(raw_facts, existing=None):
     for f in raw_facts:
         k = _key(f)
         ev = {"block_ids": f.get("block_ids", []), "excerpt": f.get("excerpt"), "excerpt_verified": f.get("excerpt_verified"),
-              "document_ids": f.get("document_ids", [])}
+              "document_ids": f.get("document_ids", []), "from_ocr": bool(f.get("from_ocr"))}
         if k in index:
             index[k]["evidence"].append(ev)
+            index[k]["from_ocr"] = bool(index[k].get("from_ocr")) and bool(f.get("from_ocr"))
             continue
         nf = {
             "fact_id": seq_id("F", [x["fact_id"] for x in facts]),
@@ -147,6 +150,7 @@ def merge_facts(raw_facts, existing=None):
             "evidence": [ev],
             "status": "explicitly_stated" if f.get("excerpt_verified") else "excerpt_unverified",
             "origin": "llm1_extraction",
+            "from_ocr": bool(f.get("from_ocr")),
         }
         facts.append(nf)
         index[k] = nf

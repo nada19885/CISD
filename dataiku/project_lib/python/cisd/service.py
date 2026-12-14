@@ -14,7 +14,7 @@ import uuid
 from . import ingest
 from .config import ISRA_DOC_ROLES, PT_DOC_ROLES, RULESET_VERSION, SETTINGS
 from .storage import assessment_lock, find_template, get_store
-from .util import new_id, now_iso, seq_id, sha256
+from .util import new_id, next_block_number, now_iso, seq_id, sha256
 
 ADMIN_USERS = set()  # optionally fill with Dataiku logins allowed to see every assessment
 
@@ -165,9 +165,9 @@ def add_document(aid, actor, filename, data, role):
             blocks, assets, issues = [], [], [str(e)]
             rec["parse_status"] = "unreadable"
         all_blocks = load_blocks(aid)
-        n0 = len(all_blocks)
+        n0 = next_block_number(all_blocks)
         for i, b in enumerate(blocks):
-            b["block_id"] = f"B{n0 + i + 1:04d}"
+            b["block_id"] = f"B{n0 + i:04d}"
             b["role"] = role
         all_blocks.extend(blocks)
         save_blocks(aid, all_blocks)

@@ -2,7 +2,8 @@
 CR Summarizer and BRD vs ISRA-questionnaire Gap Detector.
 
 Ported from the existing Streamlit portal WITHOUT changing their logic: same parsing approach, same
-system prompts, same user-prompt layout, same single LLM call each. Only the transport changed
+system prompts, same user-prompt layout, same single LLM call each. One addition: PDF pages without a text layer
+(scanned pages) are read by OCR with the multimodal model instead of being silently empty. Only the transport changed
 (Flask + background thread instead of st.session_state) and the call goes through the shared LLM
 adapter (same LLM Mesh model, untrusted-content notice, <think> stripping).
 Results are returned to the requesting user only; uploaded content is not persisted or logged.
@@ -53,7 +54,17 @@ def parse_doc_to_text(filename, data):
         except ImportError as e:
             raise ToolError("Missing PDF dependency: install 'pdfplumber' in the code env or upload a .docx file.") from e
         with pdfplumber.open(io.BytesIO(data)) as pdf:
-            return "\n".join(t for t in (page.extract_text() for page in pdf.pages) if t).strip()
+            pages = [page.extract_text() for page in pdf.pages]
+        # scanned pages (no text layer) are read by OCR with the multimodal model; the rest is unchanged
+        scanned = [i + 1 for i, t in enumerate(pages) if len((t or "").strip()) < 30]
+        if scanned and SETTINGS.get("ocr_enabled", True) and SETTINGS.get("ocr_scanned_pdf_pages", True):
+            from .ocr import read_pdf_pages
+            read, errors = read_pdf_pages(data, scanned)
+            for p, text in read.items():
+                pages[p - 1] = text
+            if errors and not any((t or "").strip() for t in pages):
+                raise ToolError("The PDF is scanned and OCR could not read it: " + errors[0])
+        return "\n".join(t for t in pages if t).strip()
     raise ToolError("Only PDF or DOCX documents are accepted.")
 
 

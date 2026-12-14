@@ -12,24 +12,29 @@ This is a Dataiku Standard Webapp (HTML/CSS/JS and a Python/Flask backend) that 
 | # | Comment | Implementation |
 |---|---------|----------------|
 | 1 | Report formatting differs from the approved format | The management-approved Word templates (`TEMPLATE_ISRA.docx`, `TEMPLATE_PT.docx`) are filled **in place**: tables, content controls (dropdowns, dates, checkboxes), headers, the severity chart, the table of contents, and the approved severity colours. Sample content in the templates is removed, and the export reports any sample text that remains. |
-| 2 | PT report invents findings from questionnaires | Only facts from documents with the role *testing results* or *tester notes*, or a manual tester entry, can become a finding **candidate**. A candidate becomes a finding only when the tester confirms it with a verification note. Tester ratings are kept as given; a missing rating is only *proposed*, and it reaches the report only through the tester's approval. Questionnaires never create findings. If there are no findings, the tester must state that the test is completed before the report can be exported. |
+| 2 | PT report invents findings from questionnaires | Only facts from documents with the role *testing results* or *tester notes*, or a manual tester entry, can become a finding **candidate**. A candidate becomes a finding only when the tester confirms it (a note is optional). Tester ratings are kept as given; a missing rating is only *proposed*, and it reaches the report only through the tester's approval. Questionnaires never create findings. If there are no findings, the tester must state that the test is completed before the report can be exported. |
 | 3 | ISRA findings are wrong and ignore application criticality | Application criticality (Appendix 2 valuation, Crown Jewel rules) and control compliance are computed by **deterministic Python rules**, not by the LLM. The LLM only drafts risks for controls that the rules marked Non-Compliant (or routed for review), and it receives the criticality. Every finding needs analyst approval. Missing answers stay "unknown"; they are never treated as "No" or turned into findings. |
 | 4 | Only one Excel file can be uploaded | Any number of files can be uploaded per assessment (xlsx, xlsm, csv, pdf, docx, images), each with a role (business questionnaire, technical questionnaire, BRD, minutes, VA report…). Facts keep citations to the exact source block. |
 
-Images are stored and can be attached as screenshots or diagrams, but they are **not read** (there is no OCR yet). OCR can
-be added later in `cisd/ingest.py`: images are already kept as assets with `status = image_review_pending`.
+**Images are read by OCR** with the bank's multimodal model (`MULTIMODAL_LLM_ID`) in the first processing step,
+*Read images (OCR)*: uploaded screenshots and diagrams, scanned PDF pages (no text layer), and images inside PDF,
+Word and Excel files. The model only transcribes; the text becomes ordinary cited evidence that keeps the role of its
+document, so the rules above still hold (text read from a questionnaire screenshot never becomes a PT finding).
+Facts and PT candidates that rest only on OCR text are marked *read by OCR* so they are checked against the image.
+The CR Summarizer and BRD Gap Detector also OCR scanned PDF pages; their prompts are unchanged.
 
 ## Processing flow
 
 ```
-upload (n files, roles) -> parse to cited blocks -> LLM1 facts -> LLM2 answers -> Python rules (valuation, controls)
-   -> LLM3 risks (only for gaps) -> analyst review (audit trail) -> gates -> frozen snapshot -> Word export
-PT: upload -> LLM1 facts -> candidates (tester sources only) -> tester confirm/reject -> LLM2 scope/tools/drafts
+upload (n files, roles) -> parse to cited blocks -> OCR of images/scanned pages (vision model) -> LLM1 facts
+   -> LLM2 answers -> Python rules (valuation, controls) -> LLM3 risks (only for gaps) -> analyst review (audit trail)
+   -> gates -> frozen snapshot -> Word export
+PT: upload -> OCR -> LLM1 facts -> candidates (tester sources only) -> tester confirm/reject -> LLM2 scope/tools/drafts
    -> tester review & ratings -> gates -> Word export
 ```
 
-The models are called only through the Dataiku **LLM Mesh**: the text model `GENERATION_LLM_ID` does all the work, and the
-vision model `MULTIMODAL_LLM_ID` is registered for the later screenshot/OCR step (it is only connection-tested for now). Document text is passed to the
+The models are called only through the Dataiku **LLM Mesh**: the text model `GENERATION_LLM_ID` does all the reasoning, and
+the vision model `MULTIMODAL_LLM_ID` only transcribes images (OCR). Document text and images are passed to the
 model as untrusted evidence: every prompt says so, and every output is validated against the known fact and block ids.
 Model reasoning (`<think>`) is discarded. Request content is never logged.
 
@@ -40,7 +45,8 @@ dataiku/project_lib/python/cisd/   -> Dataiku project library  (Libraries > pyth
     config.py         settings, roles, rating scales, ruleset version
     storage.py        managed-folder store (local folder when CISD_LOCAL_STORE is set)
     llm.py            LLM Mesh adapter, JSON extraction, bounded retries
-    ingest.py         xlsx/csv/docx/pdf -> cited blocks; images -> assets (no OCR)
+    ingest.py         xlsx/csv/docx/pdf -> cited blocks; images -> assets
+    ocr.py            OCR step: images, scanned PDF pages, embedded images -> cited blocks (vision model)
     facts.py          LLM1 fact extraction + merge/conflicts
     service.py        assessments, access control, documents, jobs, metadata, export
     edits.py          analyst/tester edits (audited; the reason is optional)
@@ -79,7 +85,8 @@ tests/               e2e_local.py and export tests
    * The full frozen list of the P311 env, a minimal list and a checker are in `env/` (see `env/README.md`).
    * Check with `python tests/test_env_compat.py` (run from a notebook or the code env), or open
      the diagnostics page (open the webapp with `#admin` added to its address; the *Diagnostics* tab appears).
-   * `docling` and `rapidocr` are also in P311; they are the natural candidates when OCR is added later.
+   * OCR uses the multimodal LLM Mesh model, so `docling` / `rapidocr` are not needed. OCR needs PyMuPDF (to render
+     scanned pages) and Pillow (to convert/scale images), and Dataiku 13 or later (images in LLM Mesh messages).
 2. **Project library**: in *Libraries*, create the folder `python/cisd` and copy in the content of
    `dataiku/project_lib/python/cisd`, keeping the `isra/` and `pt/` subfolders and their `__init__.py` files.
 3. **Managed folder**: create a managed folder named **`cisd_workbench`** on bank-approved storage. If you use
