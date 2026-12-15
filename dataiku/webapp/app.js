@@ -244,11 +244,10 @@
     v.appendChild(h("h1", { text: "Assessments" }));
     var name = h("input", { type: "text", placeholder: "Assessment / application name" });
     var type = select("new-type", [{ value: "isra", text: "Information Security Risk Assessment (ISRA)" }, { value: "pt", text: "Grey Box Penetration Testing (PT)" }], "isra");
-    var members = h("input", { type: "text", placeholder: "Other Dataiku logins allowed to work on it (comma separated)" });
     v.appendChild(h("div", { class: "card" }, h("h2", { text: "New assessment" }),
-      h("div", { class: "grid2" }, field("Type", type), field("Name", name)), field("Members", members, "Only the owner and members can open the assessment."),
+      h("div", { class: "grid2" }, field("Type", type), field("Name", name)),
       h("div", { class: "row", style: "margin-top:10px" }, h("button", { class: "btn primary", text: "Create", onclick: function () {
-        api("POST", "/api/assessments", { type: type.value, name: name.value, members: members.value.split(",").map(function (x) { return x.trim(); }).filter(Boolean) })
+        api("POST", "/api/assessments", { type: type.value, name: name.value, members: [] })
           .then(function (r) { openAssessment(r.state.assessment_id); }).catch(function (e) { toast(e.message, true); });
       } }))));
     var box = h("div", { class: "card" }, h("p", { class: "muted", text: "Loading…" }));
@@ -1134,7 +1133,7 @@
   // ---------------------------------------------------------------------------
   // CR summarizer & BRD gap detector (same logic as the previous portal)
   // ---------------------------------------------------------------------------
-  function runTool(path, fd, out, btn) {
+  function runTool(path, fd, out, btn, meta) {
     btn.disabled = true; clear(out).appendChild(h("div", { class: "jobbar" }, h("div", { class: "spinner" }), h("span", { text: "Extracting content and querying the Dataiku LLM Mesh…" })));
     api("POST", path, fd).then(function (r) {
       (function poll() {
@@ -1143,46 +1142,84 @@
             if (j.status === "running") return poll();
             btn.disabled = false; clear(out);
             if (j.status === "error") { out.appendChild(h("p", { class: "error", text: j.error })); return; }
-            out.appendChild(h("div", { class: "row" }, badge("Analysis complete", "ok"), h("span", { class: "spacer" }),
-              h("button", { class: "btn small", text: "Copy markdown", onclick: function () { navigator.clipboard && navigator.clipboard.writeText(j.result); toast("Copied"); } })));
-            out.appendChild(markdown(j.result));
+            out.appendChild(toolReport(j.result, meta));
           }).catch(function (e) { btn.disabled = false; clear(out).appendChild(h("p", { class: "error", text: e.message })); });
         }, 2000);
       })();
     }).catch(function (e) { btn.disabled = false; clear(out).appendChild(h("p", { class: "error", text: e.message })); });
+  }
+  // The model's Markdown laid out as a report: title block, one panel per section, toolbar (copy / print).
+  function toolReport(md, meta) {
+    var body = markdown(md);
+    var kids = Array.prototype.slice.call(body.childNodes);
+    var levels = kids.filter(function (n) { return /^H[1-6]$/.test(n.tagName); }).map(function (n) { return +n.tagName[1]; });
+    var top = levels.length ? Math.min.apply(null, levels) : 0;
+    function isSection(n) { return (top && n.tagName === "H" + top) || (n.getAttribute && n.getAttribute("data-section")); }
+    var sections = h("div", { class: "rsections md" }), cur = null, intro = h("div", { class: "rsec rintro" });
+    kids.forEach(function (n, k) {
+      if (n.tagName === "HR" && (k + 1 >= kids.length || isSection(kids[k + 1]))) return;  // separators before a section
+      if (isSection(n)) {
+        cur = h("section", { class: "rsec" }, h("div", { class: "rsec-h" }, Array.prototype.slice.call(n.childNodes)));
+        sections.appendChild(cur);
+      } else (cur || intro).appendChild(n);
+    });
+    if (intro.childNodes.length) sections.insertBefore(intro, sections.firstChild);
+    var stamp = new Date().toLocaleString();
+    var doc = h("article", { class: "report" },
+      h("header", { class: "report-head" },
+        h("div", null, h("div", { class: "report-kicker", text: "Banque Saudi Fransi · Cybersecurity" }),
+          h("div", { class: "report-title", text: meta.title })),
+        h("dl", { class: "report-meta" },
+          h("dt", { text: meta.sourceLabel }), h("dd", { text: meta.source }),
+          h("dt", { text: "Generated" }), h("dd", { text: stamp }))),
+      h("div", { class: "report-note", text: "AI-generated analysis of the uploaded document. Verify it against the source before relying on it." }),
+      sections);
+    var bar = h("div", { class: "row report-bar" }, badge("Analysis complete", "ok"), h("span", { class: "spacer" }),
+      h("button", { class: "btn small", text: "Copy text", onclick: function () { navigator.clipboard && navigator.clipboard.writeText(md); toast("Copied"); } }),
+      h("button", { class: "btn small", text: "Print / Save as PDF", onclick: function () {
+        document.body.classList.add("printing-report"); doc.classList.add("print-target");
+        window.print();
+        setTimeout(function () { document.body.classList.remove("printing-report"); doc.classList.remove("print-target"); }, 500);
+      } }));
+    return h("div", null, bar, doc);
   }
   function renderCR(v) {
     v.appendChild(h("h1", { text: "Smart Change Request Analyzer" }));
     var f = h("input", { type: "file", accept: ".pdf,.docx" }); var out = h("div", { class: "md" });
     var btn = h("button", { class: "btn primary", text: "⚡ Generate CR Summary Analysis", onclick: function () {
       if (!f.files[0]) return toast("Please upload a Change Request document.", true);
-      var fd = new FormData(); fd.append("cr", f.files[0]); runTool("/api/tools/cr", fd, out, btn);
+      var fd = new FormData(); fd.append("cr", f.files[0]);
+      runTool("/api/tools/cr", fd, out, btn, { title: "Change Request Summary", sourceLabel: "Change Request", source: f.files[0].name });
     } });
     v.appendChild(h("div", { class: "card" }, h("h2", { text: "Summarize Change Requests" }), h("p", { class: "muted", text: "Analyze functional changes, extract operational dependencies, and highlight security scopes." }),
       field("Upload Change Request Document (PDF/DOCX)", f), h("div", { class: "row", style: "margin-top:10px" }, btn)));
-    v.appendChild(h("div", { class: "card" }, h("h2", { text: "📝 Smart Summary Dashboard" }), out));
+    v.appendChild(h("div", { class: "card" }, h("h2", { text: "Summary" }), out));
   }
   function renderGap(v) {
     v.appendChild(h("h1", { text: "Inconsistency & Gap Detector" }));
     var brd = h("input", { type: "file", accept: ".pdf,.docx" }), q = h("input", { type: "file", accept: ".xlsx,.csv" }); var out = h("div", { class: "md" });
     var btn = h("button", { class: "btn primary", text: "🔍 Execute Gap Detection Engine", onclick: function () {
       if (!brd.files[0] || !q.files[0]) return toast("Upload both the BRD and the completed ISRA questionnaire.", true);
-      var fd = new FormData(); fd.append("brd", brd.files[0]); fd.append("questionnaire", q.files[0]); runTool("/api/tools/gap", fd, out, btn);
+      var fd = new FormData(); fd.append("brd", brd.files[0]); fd.append("questionnaire", q.files[0]);
+      runTool("/api/tools/gap", fd, out, btn, { title: "BRD vs ISRA Questionnaire - Gap Analysis", sourceLabel: "Documents", source: brd.files[0].name + " · " + q.files[0].name });
     } });
     v.appendChild(h("div", { class: "card" }, h("h2", { text: "Cross-Reference Business Requirements against Commitments" }),
       h("p", { class: "muted", text: "Cross-examine draft functional specifications (BRDs) against submitted ISRA Questionnaire answers to expose hidden operational contradictions." }),
       h("div", { class: "grid2" }, field("1. Business Requirements Document (PDF/DOCX)", brd), field("2. Completed ISRA Questionnaire (Excel)", q)),
       h("div", { class: "row", style: "margin-top:10px" }, btn)));
-    v.appendChild(h("div", { class: "card" }, h("h2", { text: "🚨 Conflict & Gaps Exposure Matrix" }), out));
+    v.appendChild(h("div", { class: "card" }, h("h2", { text: "Gaps and inconsistencies" }), out));
   }
 
-  // Minimal, safe markdown renderer (headings, bold/italic, lists, tables, code) - text nodes only.
+  // Safe Markdown renderer (text nodes only, never innerHTML). Tolerant of what LLMs produce: a whole answer wrapped in
+  // ```markdown fences, headings without a space or indented, "**Title**" lines used as headings, nested lists,
+  // tables without leading pipes, rules and quotes.
   function inline(text) {
-    var frag = document.createDocumentFragment(); var re = /(\*\*[^*]+\*\*|\*[^*]+\*|`[^`]+`)/g; var last = 0; var m;
+    var frag = document.createDocumentFragment(); var re = /(\*\*[^*]+\*\*|__[^_]+__|\*[^*\s][^*]*\*|`[^`]+`)/g; var last = 0; var m;
+    text = String(text).replace(/<br\s*\/?>/gi, " ");
     while ((m = re.exec(text))) {
       if (m.index > last) frag.appendChild(document.createTextNode(text.slice(last, m.index)));
       var s = m[0];
-      if (s.slice(0, 2) === "**") frag.appendChild(h("strong", { text: s.slice(2, -2) }));
+      if (s.slice(0, 2) === "**" || s.slice(0, 2) === "__") frag.appendChild(h("strong", null, inline(s.slice(2, -2))));
       else if (s[0] === "`") frag.appendChild(h("code", { text: s.slice(1, -1) }));
       else frag.appendChild(h("em", { text: s.slice(1, -1) }));
       last = m.index + s.length;
@@ -1190,27 +1227,74 @@
     if (last < text.length) frag.appendChild(document.createTextNode(text.slice(last)));
     return frag;
   }
+  function mdNormalize(src) {
+    var t = String(src || "").replace(/\r/g, "").trim();
+    // unwrap ```markdown … ``` (whole answer or a block): it is the report, not code
+    t = t.replace(/^```[ \t]*(markdown|md)?[ \t]*\n([\s\S]*?)\n```[ \t]*$/gim, function (_, lang, body) { return body; });
+    var f = /^```[^\n]*\n([\s\S]*)\n```$/.exec(t);
+    if (f && /(^|\n)\s*(#|\||[-*]\s|\d+\.\s)/.test(f[1])) t = f[1];
+    return t;
+  }
+  var RE_HEAD = /^\s{0,3}(#{1,6})\s*(.*?)\s*#*\s*$/;
+  var RE_BOLDHEAD = /^\s*(?:(\d+)[.)]\s*)?\*\*([^*]{2,120})\*\*\s*:?\s*$/;
+  var RE_ITEM = /^(\s*)([-*+•]|\d+[.)])\s+(.*)$/;
+  var RE_RULE = /^\s*([-*_])(\s*\1){2,}\s*$/;
+  function isTableRow(l) { return /\|/.test(l) && l.trim().length > 1; }
+  function isTableSep(l) { return /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/.test(l); }
   function markdown(src) {
-    var root = h("div", { class: "md" }); var lines = String(src || "").replace(/\r/g, "").split("\n"); var i = 0;
+    var root = h("div", { class: "md" }); var lines = mdNormalize(src).split("\n"); var i = 0;
     function cells(l) { return l.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map(function (x) { return x.trim(); }); }
+    function startsBlock(l) { return RE_HEAD.test(l) && /^\s{0,3}#/.test(l) || RE_ITEM.test(l) || RE_RULE.test(l) || /^\s*>/.test(l) || /^\s*```/.test(l) || RE_BOLDHEAD.test(l); }
     while (i < lines.length) {
       var l = lines[i];
       if (/^\s*$/.test(l)) { i++; continue; }
-      var hm = /^(#{1,6})\s+(.*)$/.exec(l);
-      if (hm) { root.appendChild(h("h" + Math.min(4, hm[1].length + 1), null, inline(hm[2]))); i++; continue; }
+      var hm = /^\s{0,3}#/.test(l) ? RE_HEAD.exec(l) : null;
+      if (hm && hm[2]) { root.appendChild(h("h" + Math.min(5, hm[1].length + 1), null, inline(hm[2]))); i++; continue; }
+      if (hm) { i++; continue; }
+      if (RE_RULE.test(l)) { root.appendChild(h("hr")); i++; continue; }
+      var bh = RE_BOLDHEAD.exec(l);
+      if (bh) { var bhe = h("h4", null, inline((bh[1] ? bh[1] + ". " : "") + bh[2].replace(/:$/, ""))); if (bh[1] || /^\d+[.)]\s/.test(bh[2])) bhe.setAttribute("data-section", "1"); root.appendChild(bhe); i++; continue; }
       if (/^\s*```/.test(l)) { var code = []; i++; while (i < lines.length && !/^\s*```/.test(lines[i])) code.push(lines[i++]); i++; root.appendChild(h("pre", { class: "mono", text: code.join("\n") })); continue; }
-      if (/^\s*\|/.test(l) && i + 1 < lines.length && /^\s*\|?\s*:?-{2,}/.test(lines[i + 1])) {
-        var t = h("table"); t.appendChild(h("tr", null, cells(l).map(function (c) { return h("th", null, inline(c)); }))); i += 2;
-        while (i < lines.length && /^\s*\|/.test(lines[i])) { t.appendChild(h("tr", null, cells(lines[i]).map(function (c) { return h("td", null, inline(c)); }))); i++; }
-        root.appendChild(t); continue;
+      if (isTableRow(l) && i + 1 < lines.length && isTableSep(lines[i + 1])) {
+        var head = cells(l), wrap = h("div", { class: "tablewrap" }), t = h("table");
+        t.appendChild(h("tr", null, head.map(function (c) { return h("th", null, inline(c)); }))); i += 2;
+        while (i < lines.length && isTableRow(lines[i]) && !/^\s*$/.test(lines[i])) {
+          var row = cells(lines[i]);
+          t.appendChild(h("tr", null, row.map(function (c) {
+            var sev = /^(critical|high|medium|low)$/i.exec(c.replace(/\*/g, "").trim());
+            return h("td", null, sev ? h("span", { class: "sev sev-" + sev[1].toLowerCase(), text: sev[1] }) : inline(c));
+          }))); i++;
+        }
+        wrap.appendChild(t); root.appendChild(wrap); continue;
       }
-      if (/^\s*([-*+]|\d+\.)\s+/.test(l)) {
-        var ordered = /^\s*\d+\./.test(l); var list = h(ordered ? "ol" : "ul");
-        while (i < lines.length && /^\s*([-*+]|\d+\.)\s+/.test(lines[i])) { list.appendChild(h("li", null, inline(lines[i].replace(/^\s*([-*+]|\d+\.)\s+/, "")))); i++; }
-        root.appendChild(list); continue;
+      if (/^\s*>/.test(l)) {
+        var q = []; while (i < lines.length && /^\s*>/.test(lines[i])) q.push(lines[i++].replace(/^\s*>\s?/, ""));
+        root.appendChild(h("blockquote", null, inline(q.join(" ")))); continue;
       }
-      var para = [l]; i++;
-      while (i < lines.length && !/^\s*$/.test(lines[i]) && !/^(#{1,6}\s|\s*\||\s*([-*+]|\d+\.)\s|\s*```)/.test(lines[i])) para.push(lines[i++]);
+      if (RE_ITEM.test(l)) {
+        var stack = [];
+        while (i < lines.length) {
+          var im = RE_ITEM.exec(lines[i]);
+          if (!im) {
+            if (/^\s{2,}\S/.test(lines[i]) && stack.length && !startsBlock(lines[i])) { var li0 = stack[stack.length - 1].list.lastChild; li0 && li0.appendChild(document.createTextNode(" " + lines[i].trim())); i++; continue; }
+            if (/^\s*$/.test(lines[i]) && i + 1 < lines.length && RE_ITEM.test(lines[i + 1])) { i++; continue; }
+            break;
+          }
+          var ind = im[1].replace(/\t/g, "    ").length, ordered = /\d/.test(im[2]);
+          while (stack.length && ind < stack[stack.length - 1].ind) stack.pop();
+          if (!stack.length || ind > stack[stack.length - 1].ind) {
+            var nl = h(ordered ? "ol" : "ul");
+            if (stack.length) { var parentLi = stack[stack.length - 1].list.lastChild; (parentLi || stack[stack.length - 1].list).appendChild(nl); }
+            else root.appendChild(nl);
+            stack.push({ ind: ind, list: nl });
+          }
+          stack[stack.length - 1].list.appendChild(h("li", null, inline(im[3])));
+          i++;
+        }
+        continue;
+      }
+      var para = [l.trim()]; i++;
+      while (i < lines.length && !/^\s*$/.test(lines[i]) && !startsBlock(lines[i]) && !(isTableRow(lines[i]) && i + 1 < lines.length && isTableSep(lines[i + 1]))) para.push(lines[i++].trim());
       root.appendChild(h("p", null, inline(para.join(" "))));
     }
     return root;

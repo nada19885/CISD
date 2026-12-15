@@ -451,7 +451,7 @@ link, and facts supported only by OCR blocks get `from_ocr = true` (PT candidate
 | `check_access(st, actor)` | Allows everyone when `SETTINGS["open_access"]`; otherwise owner, members or `ADMIN_USERS`. |
 | `_busy`, `_guard_idle` | True / raise 409 when a job is running for the assessment. |
 | `list_assessments(actor)` | Summaries of assessments the user may see, newest first. |
-| `create_assessment(kind, name, actor, members)` | Creates the empty state for `isra` or `pt`. |
+| `create_assessment(kind, name, actor, members)` | Creates the empty state for `isra` or `pt`. The UI no longer asks for members at creation (always `[]`); when `open_access` is off, the owner adds them with *Access*. |
 | `update_access(aid, actor, members)` | Owner-only (unless open access) change of members. |
 | `add_document(aid, actor, filename, data, role)` | Stores the original, parses it, appends blocks and assets, marks facts stale, audits. |
 | `set_document_role(aid, actor, doc_id, role)` | Changes a document's role on its blocks and on the facts that cite it; marks facts stale (roles drive the PT rules). |
@@ -685,7 +685,7 @@ All data from documents or the model is inserted **as text** (never `innerHTML`)
 | **ISRA tabs** | `tabApplication` (criticality card + valuation table + application fields), `answerRow`, `editAnswer`, `ans`, `ansStatus`, `tabAnswers` (Questions), `tabControls`, `sectionTitle`, `decideControl`, `tabFindings`, `reviewFinding`, `editFinding`, `tabResidual`, `editResidual` |
 | **PT tabs** | `tabCandidates`, `confirmCandidate`, `tabScope`, `editScope`, `ratingCell`, `tabPtFindings`, `move`, `editPtFinding`, `tabImages` |
 | **Report tabs** | `tabDetails` (report date, reference, history, sign-offs, QA), `rowsEditor`, `tabExport` + `doExport` (gates, draft/reviewed export, download), `tabAudit` |
-| **Tools** | `runTool`, `renderCR`, `renderGap`, `inline`, `markdown` (safe Markdown renderer for the model's table/summary output) |
+| **Tools** | `runTool`, `renderCR`, `renderGap`; `toolReport` lays the answer out as a report (title block with source file and time, one panel per numbered section, severity badges in tables, *Copy text* and *Print / Save as PDF*); `mdNormalize`, `inline`, `markdown` (safe Markdown renderer, text nodes only, tolerant of ```markdown fences, headings without a space, `**1. Title**` lines, nested lists) |
 | **Diagnostics** | `renderAdmin` (templates, LLM test, library self-check, environment), `approveProposal` - reachable only by adding `#admin` to the URL |
 
 ISRA tabs: Documents · Processing · Application & Valuation · Questions · Controls · Findings · Residual risks ·

@@ -103,7 +103,7 @@ tests/               e2e_local.py and export tests
    *Test LLM connection* button that tests both models and lists the ids the project can use.
 5. **Access (test phase)**: `SETTINGS["open_access"]` is `True`, so every signed-in user can open and edit every
    assessment and there is no Administration page. For production set it to `False`: access is then limited to the
-   owner, the members added with the *Access* button, and the logins in `service.ADMIN_USERS`.
+   owner, the members added later with the *Access* button (the *New assessment* form has no Members field), and the logins in `service.ADMIN_USERS`.
    There is no reason box anywhere in the UI; the audit trail records who, what and when. `edits._need_reason` is the single
    place to require reasons again. Every assessment tab has a *Skip this section* / *Next →* / *← Back* bar at the bottom.
 6. **Webapp**: create a *Standard webapp* (with a Python backend) and paste:
