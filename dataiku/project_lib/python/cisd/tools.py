@@ -6,15 +6,19 @@ system prompts, same user-prompt layout, same single LLM call each. One addition
 (scanned pages) are read by OCR with the multimodal model instead of being silently empty. Only the transport changed
 (Flask + background thread instead of st.session_state) and the call goes through the shared LLM
 adapter (same LLM Mesh model, untrusted-content notice, <think> stripping).
-Results are returned to the requesting user only; uploaded content is not persisted or logged.
+Each CR summary is saved in the managed folder (cr_summaries/<id>.json: file name, who, when, the summary text) so it
+can be opened again later. The uploaded document itself is not stored, and nothing is logged.
 """
 import io
+import re
 import threading
 import time
 import uuid
 
 from .config import SETTINGS
 from .llm import complete_text
+from .storage import get_store
+from .util import new_id, now_iso
 
 CR_SYSTEM_PROMPT = """You are an expert Cybersecurity Advisor at Banque Saudi Fransi. Your task is to extract, summarize, and outline key metrics from a Change Request (CR) document.
 
@@ -103,6 +107,60 @@ def cr_summary(filename, data):
     return complete_text("CR_SUMMARY", CR_SYSTEM_PROMPT, f"Change Request Document:\n\n{cr_text}")
 
 
+# ---------------------------------------------------------------------------
+# saved CR summaries
+# ---------------------------------------------------------------------------
+CR_PREFIX = "cr_summaries/"
+_CR_ID = re.compile(r"CR[0-9a-f]{10}")
+
+
+def _can_see(rec, actor):
+    from .service import ADMIN_USERS
+    return SETTINGS.get("open_access") or actor == rec.get("created_by") or actor in ADMIN_USERS
+
+
+def _cr_path(cid):
+    if not _CR_ID.fullmatch(str(cid or "")):
+        raise ToolError("Unknown saved summary")
+    return f"{CR_PREFIX}{cid}.json"
+
+
+def cr_summary_saved(actor, filename, data):
+    """Runs the CR summary (unchanged) and saves the result. Returns {'result', 'saved'}."""
+    text = cr_summary(filename, data)
+    rec = {"id": new_id("CR"), "file_name": filename, "file_size": len(data), "created_by": actor,
+           "created_at": now_iso(), "result": text}
+    try:
+        get_store().write_json(_cr_path(rec["id"]), rec)
+        saved = {k: rec[k] for k in ("id", "file_name", "created_by", "created_at")}
+    except Exception as e:  # noqa: BLE001  - the summary is still shown even if saving fails
+        saved = {"error": f"The summary could not be saved: {e}"}
+    return {"result": text, "saved": saved}
+
+
+def list_cr(actor, limit=500):
+    store, out = get_store(), []
+    for p in store.list(CR_PREFIX):
+        rec = store.read_json(p, None)
+        if isinstance(rec, dict) and _can_see(rec, actor):
+            out.append({k: rec.get(k) for k in ("id", "file_name", "file_size", "created_by", "created_at")})
+    out.sort(key=lambda r: r.get("created_at") or "", reverse=True)
+    return out[:limit]
+
+
+def get_cr(actor, cid):
+    rec = get_store().read_json(_cr_path(cid), None)
+    if not isinstance(rec, dict) or not _can_see(rec, actor):
+        raise ToolError("Unknown saved summary")
+    return rec
+
+
+def delete_cr(actor, cid):
+    get_cr(actor, cid)
+    get_store().delete(_cr_path(cid))
+    return {"deleted": cid}
+
+
 def gap_analysis(brd_name, brd_data, q_name, q_data):
     _check_size(brd_data)
     _check_size(q_data)
@@ -133,13 +191,17 @@ def start(actor, fn, *args):
     with _LOCK:
         for k in [k for k, j in _JOBS.items() if time.time() - j["created"] > _TTL]:
             _JOBS.pop(k, None)
-        _JOBS[jid] = {"actor": actor, "status": "running", "result": None, "error": None, "created": time.time()}
+        _JOBS[jid] = {"actor": actor, "status": "running", "result": None, "saved": None, "error": None,
+                      "created": time.time()}
 
     def run():
         try:
             res = fn(*args)
+            saved = None
+            if isinstance(res, dict) and "result" in res:
+                res, saved = res["result"], res.get("saved")
             with _LOCK:
-                _JOBS[jid].update(status="done", result=res)
+                _JOBS[jid].update(status="done", result=res, saved=saved)
         except ToolError as e:
             with _LOCK:
                 _JOBS[jid].update(status="error", error=str(e))
@@ -156,4 +218,4 @@ def status(actor, jid):
         j = _JOBS.get(jid)
         if not j or j["actor"] != actor:
             raise ToolError("Unknown job")
-        return {"status": j["status"], "result": j["result"], "error": j["error"]}
+        return {"status": j["status"], "result": j["result"], "saved": j.get("saved"), "error": j["error"]}

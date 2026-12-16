@@ -31,7 +31,7 @@ MANIFEST = {
     "pt/pipeline.py": "57fb35ea565d463d",
     "service.py": "6ab7c5154ddca1d7",
     "storage.py": "4c6d2ed1827b2ae3",
-    "tools.py": "e1ceb56af5cf7491",
+    "tools.py": "bd7e60e7dce5b481",
     "util.py": "2a547334b470beb6",
 }
 # END MANIFEST

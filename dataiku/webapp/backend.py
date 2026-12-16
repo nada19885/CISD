@@ -451,7 +451,20 @@ def tool_cr():
     f = request.files.get("cr")
     if not f:
         raise tools.ToolError("Upload a Change Request document (PDF/DOCX).")
-    return jsonify({"job_id": tools.start(actor(), tools.cr_summary, f.filename, f.read())})
+    who = actor()
+    return jsonify({"job_id": tools.start(who, tools.cr_summary_saved, who, f.filename, f.read())})
+
+
+@app.route("/api/tools/cr/saved")
+def tool_cr_saved():
+    return jsonify(tools.list_cr(actor()))
+
+
+@app.route("/api/tools/cr/saved/<cid>", methods=["GET", "DELETE"])
+def tool_cr_saved_one(cid):
+    if request.method == "DELETE":
+        return jsonify(tools.delete_cr(actor(), cid))
+    return jsonify(tools.get_cr(actor(), cid))
 
 
 @app.route("/api/tools/gap", methods=["POST"])

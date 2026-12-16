@@ -1181,14 +1181,15 @@
             if (j.status === "running") return poll();
             btn.disabled = false; clear(out);
             if (j.status === "error") { out.appendChild(h("p", { class: "error", text: j.error })); return; }
-            out.appendChild(toolReport(j.result, meta));
+            out.appendChild(toolReport(j.result, meta, j.saved));
+            if (meta.onDone) meta.onDone(j);
           }).catch(function (e) { btn.disabled = false; clear(out).appendChild(h("p", { class: "error", text: e.message })); });
         }, 2000);
       })();
     }).catch(function (e) { btn.disabled = false; clear(out).appendChild(h("p", { class: "error", text: e.message })); });
   }
   // The model's Markdown laid out as a report: title block, one panel per section, toolbar (copy / print).
-  function toolReport(md, meta) {
+  function toolReport(md, meta, saved) {
     var body = markdown(md);
     var kids = Array.prototype.slice.call(body.childNodes);
     var levels = kids.filter(function (n) { return /^H[1-6]$/.test(n.tagName); }).map(function (n) { return +n.tagName[1]; });
@@ -1203,7 +1204,7 @@
       } else (cur || intro).appendChild(n);
     });
     if (intro.childNodes.length) sections.insertBefore(intro, sections.firstChild);
-    var stamp = new Date().toLocaleString();
+    var stamp = meta.generated ? when(meta.generated) : new Date().toLocaleString();
     var doc = h("article", { class: "report" },
       h("header", { class: "report-head" },
         h("div", null, h("div", { class: "report-kicker", text: "Banque Saudi Fransi · Cybersecurity" }),
@@ -1213,26 +1214,65 @@
           h("dt", { text: "Generated" }), h("dd", { text: stamp }))),
       h("div", { class: "report-note", text: "AI-generated analysis of the uploaded document. Verify it against the source before relying on it." }),
       sections);
-    var bar = h("div", { class: "row report-bar" }, badge("Analysis complete", "ok"), h("span", { class: "spacer" }),
+    var status = meta.generated ? badge("Saved summary" + (meta.by ? " · " + meta.by : ""), "ok")
+      : saved && saved.id ? badge("Analysis complete · saved", "ok")
+      : saved && saved.error ? h("span", null, badge("Analysis complete", "ok"), " ", h("span", { class: "error small", text: saved.error }))
+      : badge("Analysis complete", "ok");
+    var bar = h("div", { class: "row report-bar" }, status, h("span", { class: "spacer" }),
       h("button", { class: "btn small", text: "Copy text", onclick: function () { navigator.clipboard && navigator.clipboard.writeText(md); toast("Copied"); } }),
       h("button", { class: "btn small", text: "Print / Save as PDF", onclick: function () {
-        document.body.classList.add("printing-report"); doc.classList.add("print-target");
-        window.print();
-        setTimeout(function () { document.body.classList.remove("printing-report"); doc.classList.remove("print-target"); }, 500);
+        printReport(doc, meta.title + (meta.source ? " - " + meta.source : ""));
       } }));
     return h("div", null, bar, doc);
   }
   function renderCR(v) {
     v.appendChild(h("h1", { text: "Smart Change Request Analyzer" }));
     var f = h("input", { type: "file", accept: ".pdf,.docx" }); var out = h("div", { class: "md" });
+    var savedBox = h("div");
     var btn = h("button", { class: "btn primary", text: "⚡ Generate CR Summary Analysis", onclick: function () {
       if (!f.files[0]) return toast("Please upload a Change Request document.", true);
       var fd = new FormData(); fd.append("cr", f.files[0]);
-      runTool("/api/tools/cr", fd, out, btn, { title: "Change Request Summary", sourceLabel: "Change Request", source: f.files[0].name });
+      runTool("/api/tools/cr", fd, out, btn, { title: "Change Request Summary", sourceLabel: "Change Request", source: f.files[0].name,
+        onDone: function () { loadSavedCR(savedBox, out); } });
     } });
     v.appendChild(h("div", { class: "card" }, h("h2", { text: "Summarize Change Requests" }), h("p", { class: "muted", text: "Analyze functional changes, extract operational dependencies, and highlight security scopes." }),
       field("Upload Change Request Document (PDF/DOCX)", f), h("div", { class: "row", style: "margin-top:10px" }, btn)));
     v.appendChild(h("div", { class: "card" }, h("h2", { text: "Summary" }), out));
+    v.appendChild(h("div", { class: "card" }, h("h2", { text: "Saved summaries" }),
+      h("p", { class: "muted small", text: "Every summary is saved automatically (the summary only, not the uploaded document)." }), savedBox));
+    loadSavedCR(savedBox, out);
+  }
+  function loadSavedCR(box, out) {
+    clear(box).appendChild(h("p", { class: "muted", text: "Loading…" }));
+    api("GET", "/api/tools/cr/saved").then(function (list) {
+      clear(box);
+      if (!list.length) { box.appendChild(h("p", { class: "muted", text: "No saved summaries yet." })); return; }
+      var filter = h("input", { type: "text", placeholder: "Filter by document name or user" });
+      var t = h("table", { class: "data" });
+      function draw() {
+        clear(t).appendChild(h("tr", null, ["Change Request document", "Summarised", "By", ""].map(function (x) { return h("th", { text: x }); })));
+        var q = filter.value.trim().toLowerCase();
+        list.filter(function (r) { return !q || (r.file_name + " " + r.created_by).toLowerCase().indexOf(q) >= 0; }).forEach(function (r) {
+          t.appendChild(h("tr", null, h("td", { text: r.file_name }), h("td", { text: when(r.created_at) }), h("td", { text: r.created_by }),
+            h("td", { class: "nowrap" },
+              h("button", { class: "btn small", text: "Open", onclick: function () {
+                api("GET", "/api/tools/cr/saved/" + r.id).then(function (rec) {
+                  clear(out).appendChild(toolReport(rec.result, { title: "Change Request Summary", sourceLabel: "Change Request",
+                    source: rec.file_name, generated: rec.created_at, by: rec.created_by }));
+                  out.scrollIntoView({ behavior: "smooth", block: "start" });
+                }).catch(function (e) { toast(e.message, true); });
+              } }), " ",
+              h("button", { class: "btn small", text: "Delete", onclick: function () {
+                confirmAction("Delete saved summary", "Delete the saved summary of " + r.file_name + "? This cannot be undone.", function () {
+                  return api("DELETE", "/api/tools/cr/saved/" + r.id).then(function () { toast("Deleted"); loadSavedCR(box, out); });
+                }, "Delete");
+              } }))));
+        });
+      }
+      filter.oninput = draw; draw();
+      if (list.length > 8) box.appendChild(filter);
+      box.appendChild(t);
+    }).catch(function (e) { clear(box).appendChild(h("p", { class: "error", text: e.message })); });
   }
   function renderGap(v) {
     v.appendChild(h("h1", { text: "Inconsistency & Gap Detector" }));
@@ -1247,6 +1287,52 @@
       h("div", { class: "grid2" }, field("1. Business Requirements Document (PDF/DOCX)", brd), field("2. Completed ISRA Questionnaire (Excel)", q)),
       h("div", { class: "row", style: "margin-top:10px" }, btn)));
     v.appendChild(h("div", { class: "card" }, h("h2", { text: "Gaps and inconsistencies" }), out));
+  }
+
+  // Printing: the report is printed from its own blank page that carries only the styles below, so the host page's
+  // print rules (Dataiku loads Bootstrap, whose print CSS removes every background and colour) cannot make it dull.
+  var REPORT_PRINT_CSS = [
+    "@page { size: A4; margin: 12mm 12mm 14mm; }",
+    "* { box-sizing: border-box; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }",
+    "html, body { margin: 0; background: #fff; color: #1d2730; font: 10.5pt/1.5 'Segoe UI', Calibri, Arial, sans-serif; }",
+    ".report { border: 1px solid #d9dfe4; border-radius: 6px; overflow: hidden; }",
+    ".report-head { display: flex; justify-content: space-between; gap: 24px; align-items: flex-end; padding: 16px 20px; background: #00303f !important; color: #fff !important; }",
+    ".report-kicker { font-size: 8pt; letter-spacing: .08em; text-transform: uppercase; color: #b7d6de !important; }",
+    ".report-title { font-size: 17pt; font-weight: 600; margin-top: 2px; color: #fff !important; }",
+    ".report-meta { display: grid; grid-template-columns: auto auto; gap: 2px 12px; margin: 0; font-size: 8.5pt; }",
+    ".report-meta dt { color: #b7d6de !important; } .report-meta dd { margin: 0; font-weight: 600; color: #fff !important; word-break: break-word; }",
+    ".report-note { padding: 7px 20px; font-size: 8.5pt; color: #5f6b76 !important; background: #f1f5f7 !important; border-bottom: 1px solid #d9dfe4; }",
+    ".rsections { padding: 4px 20px 14px; }",
+    ".rsec { padding: 12px 0; border-bottom: 1px solid #edf1f4; }",
+    ".rsec:last-child { border-bottom: 0; }",
+    ".rsec-h { font-size: 12pt; font-weight: 700; color: #005365 !important; margin-bottom: 8px; padding-left: 10px; border-left: 4px solid #00849c; break-after: avoid; page-break-after: avoid; }",
+    "h2, h3, h4, h5 { color: #00303f !important; margin: 12px 0 4px; font-size: 11pt; break-after: avoid; page-break-after: avoid; }",
+    "p { margin: 6px 0; } ul, ol { margin: 4px 0 8px; padding-left: 22px; } li { margin: 3px 0; }",
+    "hr { border: 0; border-top: 1px solid #d9dfe4; margin: 12px 0; }",
+    "blockquote { margin: 8px 0; padding: 6px 12px; border-left: 3px solid #d9dfe4; color: #5f6b76 !important; }",
+    "code, pre { font-family: Consolas, 'Courier New', monospace; font-size: 9pt; background: #f1f5f7 !important; border-radius: 3px; }",
+    "code { padding: 0 4px; } pre { padding: 8px; white-space: pre-wrap; }",
+    "table { border-collapse: collapse; margin: 8px 0; width: 100%; font-size: 9.5pt; }",
+    "th, td { border: 1px solid #d9dfe4; padding: 5px 8px; text-align: left; vertical-align: top; }",
+    "th { background: #005365 !important; color: #fff !important; font-weight: 600; }",
+    "tr { break-inside: avoid; page-break-inside: avoid; }",
+    "tr:nth-child(even) td { background: #f8fafb !important; }",
+    ".sev { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 8.5pt; font-weight: 600; }",
+    ".sev-critical { background: #000 !important; color: #fff !important; } .sev-high { background: #e00000 !important; color: #fff !important; }",
+    ".sev-medium { background: #f2b200 !important; color: #000 !important; } .sev-low { background: #ffe600 !important; color: #000 !important; }"
+  ].join("\n");
+  function printReport(doc, title) {
+    var f = document.createElement("iframe");
+    f.setAttribute("aria-hidden", "true");
+    f.style.cssText = "position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden";
+    document.body.appendChild(f);
+    var w = f.contentWindow, d = w.document;
+    d.open(); d.write("<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title></title><style>" + REPORT_PRINT_CSS + "</style></head><body></body></html>"); d.close();
+    d.title = title || "Report";          // also the suggested PDF file name
+    d.body.appendChild(d.importNode(doc, true));   // DOM copy of text nodes only: no HTML from the model is parsed
+    setTimeout(function () {
+      try { w.focus(); w.print(); } finally { setTimeout(function () { if (f.parentNode) f.parentNode.removeChild(f); }, 1500); }
+    }, 60);
   }
 
   // Safe Markdown renderer (text nodes only, never innerHTML). Tolerant of what LLMs produce: a whole answer wrapped in

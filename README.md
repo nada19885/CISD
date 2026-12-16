@@ -52,7 +52,7 @@ dataiku/project_lib/python/cisd/   -> Dataiku project library  (Libraries > pyth
     edits.py          analyst/tester edits (audited; the reason is optional)
     pipelines.py      background stages
     docx_engine.py    in-place Word template filling
-    tools.py          CR summarizer + BRD gap detector (original prompts)
+    tools.py          CR summarizer (each summary saved in cr_summaries/) + BRD gap detector (original prompts)
     isra/             catalogue, answers (LLM2), rules, risk (LLM3), export
     pt/               pipeline (candidates, scope, drafting, aggregation), export
 dataiku/webapp/      body.html, style.css, app.js, backend.py  -> the four tabs of the webapp
