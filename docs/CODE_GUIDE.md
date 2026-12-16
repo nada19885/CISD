@@ -608,8 +608,8 @@ Logic is the old portal's: same prompts (`CR_SYSTEM_PROMPT`, `GAP_SYSTEM_PROMPT`
 | `parse_spreadsheet_to_text(filename, data)` | Excel/CSV → the same per-sheet text dump as the old portal. |
 | `_check_size(data)` | Enforces `max_upload_mb`. |
 | `cr_summary(filename, data)` | Parses the CR and asks for the three-section Markdown summary. |
-| `cr_summary_saved(actor, filename, data)` | Runs `cr_summary` unchanged, then saves `cr_summaries/<id>.json` (file name, size, user, time, summary text; never the uploaded file). A storage failure is reported with the result and does not lose it. |
-| `list_cr` / `get_cr` / `delete_cr` | Saved summaries, newest first. Visible to everyone when `open_access` is on, otherwise to the author and `ADMIN_USERS`. Ids are checked against `CR` + 10 hex characters. |
+| `cr_summary_saved` / `gap_analysis_saved` | Run `cr_summary` / `gap_analysis` unchanged, then `_save` the result to `cr_summaries/<CR…>.json` or `gap_analyses/<GA…>.json` (file names and sizes, user, time, result text; never the uploaded files). A storage failure is reported with the result and does not lose it. |
+| `list_saved` / `get_saved` / `delete_saved(kind, …)` | Saved results per tool (`SAVED`: `cr`, `gap`), newest first. Visible to everyone when `open_access` is on, otherwise to the author and `ADMIN_USERS`. Ids must match the tool's prefix + 10 hex characters. |
 | `gap_analysis(brd_name, brd_data, q_name, q_data)` | Parses BRD + questionnaire, asks for the contradictions table. |
 | `start(actor, fn, *args)`, `status(actor, jid)` | Run in a background thread; results kept in memory for one hour, **visible only to the requesting user**, never written to storage. |
 
@@ -657,7 +657,7 @@ backend log" and the stack goes to the log, never request content), `body()` (JS
 | `/api/catalogue`, `/api/catalogue/proposals/<pid>/approve` | GET/POST | Catalogue (admin only for approval) |
 | `/api/templates`, `/api/templates/<kind>` | GET / POST | Template status / upload |
 | `/api/tools/cr`, `/api/tools/gap`, `/api/tools/jobs/<jid>` | POST/GET | CR summary / BRD gap; poll result |
-| `/api/tools/cr/saved`, `/api/tools/cr/saved/<id>` | GET / GET, DELETE | Saved CR summaries: list, open, delete |
+| `/api/tools/<cr|gap>/saved`, `/api/tools/<cr|gap>/saved/<id>` | GET / GET, DELETE | Saved CR summaries and gap analyses: list, open, delete |
 
 ---
 
@@ -688,7 +688,7 @@ All data from documents or the model is inserted **as text** (never `innerHTML`)
 | **ISRA tabs** | `tabApplication` (criticality card + valuation table + application fields), `answerRow`, `editAnswer`, `ans`, `ansStatus`, `tabAnswers` (Questions), `tabControls`, `sectionTitle`, `decideControl`, `tabFindings`, `reviewFinding`, `editFinding`, `tabResidual`, `editResidual` |
 | **PT tabs** | `tabCandidates`, `confirmCandidate`, `tabScope`, `editScope`, `ratingCell`, `tabPtFindings`, `move`, `editPtFinding`, `tabImages` |
 | **Report tabs** | `tabDetails` (report date, reference, history, sign-offs, QA), `rowsEditor`, `tabExport` + `doExport` (gates, draft/reviewed export, download), `tabAudit` |
-| **Tools** | `runTool`, `renderCR`, `renderGap`; `toolReport` lays the answer out as a report (title block with source file and time, one panel per numbered section, severity badges in tables, *Copy text* and *Print / Save as PDF*); `printReport` prints the report from an isolated blank frame with its own `REPORT_PRINT_CSS`, so the host page's print rules (Dataiku's Bootstrap strips all colours when printing) cannot change it, and the PDF looks like the screen; `loadSavedCR` lists saved summaries (open, delete, filter); `mdNormalize`, `inline`, `markdown` (safe Markdown renderer, text nodes only, tolerant of ```markdown fences, headings without a space, `**1. Title**` lines, nested lists) |
+| **Tools** | `runTool`, `renderCR`, `renderGap`; `toolReport` lays the answer out as a report (title block with source file and time, one panel per numbered section, severity badges in tables, *Copy text* and *Print / Save as PDF*); `printReport` prints the report from an isolated blank frame with its own `REPORT_PRINT_CSS`, so the host page's print rules (Dataiku's Bootstrap strips all colours when printing) cannot change it, and the PDF looks like the screen; `loadSaved(kind, …)` with `SAVED_TOOLS` lists the saved results of either tool (open, delete, filter); `mdNormalize`, `inline`, `markdown` (safe Markdown renderer, text nodes only, tolerant of ```markdown fences, headings without a space, `**1. Title**` lines, nested lists) |
 | **Diagnostics** | `renderAdmin` (templates, LLM test, library self-check, environment), `approveProposal` - reachable only by adding `#admin` to the URL |
 
 ISRA tabs: Documents · Processing · Application & Valuation · Questions · Controls · Findings · Residual risks ·
@@ -829,7 +829,7 @@ drafts one risk per Non-Compliant control), so it **cannot hallucinate** and is 
 | `tests/test_pt_export_modes.py` | `CISD_LOCAL_STORE=$(mktemp -d) python tests/test_pt_export_modes.py` | PT export: reviewed, zero-findings completed/not completed, reviewed filter. |
 | `tests/test_llm_resilience.py` | `python tests/test_llm_resilience.py` | Cut-off JSON, AC02-style decisions, uncited facts, missing answers, batching. |
 | `tests/test_ocr.py` | `python tests/test_ocr.py` | OCR step with a stub vision model: uploaded images, scanned pages, images in PDF/Word, duplicates, roles (no PT candidate from a scope scan), OCR flags, failures/circuit breaker/cap, re-runs, unique block ids, CR/BRD scanned PDFs, diagnostics. No templates needed. |
-| `tests/test_cr_saved.py` | `python tests/test_cr_saved.py` | Saved CR summaries: stored per run (summary only), newest first, open, delete, access with `open_access` off, malformed ids, a save failure still returns the summary. |
+| `tests/test_saved_results.py` | `python tests/test_saved_results.py` | Saved CR summaries and gap analyses: stored per run (result only), newest first, open, delete, kept separate per tool, access with `open_access` off, malformed/cross-tool ids, a save failure still returns the result. |
 | `tests/test_ops_messages.py` | `python tests/test_ops_messages.py` | Missing managed folder → clear message; job start/outcome/reason in the backend log; image-only documents with no OCR text explain why. |
 | `tests/test_install_library.py` | `python tests/test_install_library.py` | The installer with stand-ins for the Dataiku library, folder and webapp. Covered: fresh install; repairing `isra/export.py`; an inconsistent ZIP refused before writing; unsafe paths; dry run; second run with no change; backups; ambiguous webapps; a failed write and its re-run. |
 | `tests/test_env_compat.py` | in the code env | Library resolution and versions. |

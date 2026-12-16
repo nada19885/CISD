@@ -1,8 +1,8 @@
 """
-Saved CR summaries: each run is stored (summary only), listed newest first, can be opened and deleted, and with
-open_access off only its author (or an admin) sees it.
+Saved results of the CR Summarizer and the BRD Gap Detector: each run is stored (result only, never the uploaded
+files), listed newest first, can be opened and deleted, and with open_access off only its author (or an admin) sees it.
 
-    python tests/test_cr_saved.py
+    python tests/test_saved_results.py
 """
 import io
 import os
@@ -94,6 +94,50 @@ try:
 finally:
     tools.get_store = orig
 check(j["status"] == "done" and j["result"] and "could not be saved" in j["saved"]["error"], "the summary is returned with a save error")
+
+print("== BRD gap detector results are saved too, separately")
+from openpyxl import Workbook  # noqa: E402
+
+
+def xlsx():
+    buf = io.BytesIO()
+    wb = Workbook()
+    wb.active.append(["Question", "Answer"])
+    wb.active.append(["Is MFA enforced?", "Yes"])
+    wb.save(buf)
+    return buf.getvalue()
+
+
+def run_gap(brd, q, user="analyst1"):
+    r = C.post("/api/tools/gap", data={"brd": (io.BytesIO(cr_docx("BRD: login with password only.")), brd),
+                                       "questionnaire": (io.BytesIO(xlsx()), q)},
+               content_type="multipart/form-data", headers={"X-Local-User": user}).get_json()
+    for _ in range(100):
+        j = C.get(f"/api/tools/jobs/{r['job_id']}", headers={"X-Local-User": user}).get_json()
+        if j["status"] != "running":
+            return j
+        time.sleep(0.05)
+    return j
+
+
+g = run_gap("BRD-Payments.docx", "ISRA-Q.xlsx")
+check(g["status"] == "done" and g["result"] and g["saved"]["id"].startswith("GA"), "the gap job returns the result and the saved id")
+gl = C.get("/api/tools/gap/saved").get_json()
+check(len(gl) == 1 and gl[0]["file_name"] == "BRD-Payments.docx" and gl[0]["questionnaire_name"] == "ISRA-Q.xlsx",
+      "listed with the BRD and questionnaire names")
+check(all(r["id"].startswith("CR") for r in saved()), "the CR list does not include gap analyses")
+grec = C.get(f"/api/tools/gap/saved/{g['saved']['id']}").get_json()
+check(grec["result"] == g["result"], "opening returns the saved gap analysis")
+check(sorted(os.listdir(os.path.join(STORE, "gap_analyses"))) == [g["saved"]["id"] + ".json"], "stored in gap_analyses/ (no uploaded file)")
+check(C.get(f"/api/tools/cr/saved/{g['saved']['id']}").status_code == 400, "a gap id is not accepted as a CR id")
+check(C.get("/api/tools/other/saved").status_code == 400, "an unknown tool is refused")
+SETTINGS["open_access"] = False
+try:
+    check(C.get("/api/tools/gap/saved", headers={"X-Local-User": "other"}).get_json() == [], "another user does not see it when open_access is off")
+finally:
+    SETTINGS["open_access"] = True
+check(C.delete(f"/api/tools/gap/saved/{g['saved']['id']}").get_json() == {"deleted": g["saved"]["id"]}
+      and C.get("/api/tools/gap/saved").get_json() == [], "deleted")
 
 print("\nALL PASSED" if not FAILS else f"\n{len(FAILS)} FAILED")
 sys.exit(1 if FAILS else 0)

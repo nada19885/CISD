@@ -455,16 +455,16 @@ def tool_cr():
     return jsonify({"job_id": tools.start(who, tools.cr_summary_saved, who, f.filename, f.read())})
 
 
-@app.route("/api/tools/cr/saved")
-def tool_cr_saved():
-    return jsonify(tools.list_cr(actor()))
+@app.route("/api/tools/<kind>/saved")
+def tool_saved_list(kind):
+    return jsonify(tools.list_saved(kind, actor()))
 
 
-@app.route("/api/tools/cr/saved/<cid>", methods=["GET", "DELETE"])
-def tool_cr_saved_one(cid):
+@app.route("/api/tools/<kind>/saved/<sid>", methods=["GET", "DELETE"])
+def tool_saved_one(kind, sid):
     if request.method == "DELETE":
-        return jsonify(tools.delete_cr(actor(), cid))
-    return jsonify(tools.get_cr(actor(), cid))
+        return jsonify(tools.delete_saved(kind, actor(), sid))
+    return jsonify(tools.get_saved(kind, actor(), sid))
 
 
 @app.route("/api/tools/gap", methods=["POST"])
@@ -472,7 +472,9 @@ def tool_gap():
     brd, q = request.files.get("brd"), request.files.get("questionnaire")
     if not brd or not q:
         raise tools.ToolError("Upload both the BRD (PDF/DOCX) and the completed ISRA questionnaire (Excel).")
-    return jsonify({"job_id": tools.start(actor(), tools.gap_analysis, brd.filename, brd.read(), q.filename, q.read())})
+    who = actor()
+    return jsonify({"job_id": tools.start(who, tools.gap_analysis_saved, who, brd.filename, brd.read(), q.filename,
+                                          q.read())})
 
 
 @app.route("/api/tools/jobs/<jid>")

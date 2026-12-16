@@ -6,8 +6,9 @@ system prompts, same user-prompt layout, same single LLM call each. One addition
 (scanned pages) are read by OCR with the multimodal model instead of being silently empty. Only the transport changed
 (Flask + background thread instead of st.session_state) and the call goes through the shared LLM
 adapter (same LLM Mesh model, untrusted-content notice, <think> stripping).
-Each CR summary is saved in the managed folder (cr_summaries/<id>.json: file name, who, when, the summary text) so it
-can be opened again later. The uploaded document itself is not stored, and nothing is logged.
+Each result is saved in the managed folder (cr_summaries/<id>.json and gap_analyses/<id>.json: file names, who, when,
+the result text) so it can be opened again later. The uploaded documents themselves are not stored, and nothing is
+logged.
 """
 import io
 import re
@@ -108,10 +109,19 @@ def cr_summary(filename, data):
 
 
 # ---------------------------------------------------------------------------
-# saved CR summaries
+# saved results (CR summaries and BRD gap analyses)
 # ---------------------------------------------------------------------------
-CR_PREFIX = "cr_summaries/"
-_CR_ID = re.compile(r"CR[0-9a-f]{10}")
+SAVED = {
+    "cr": {"prefix": "cr_summaries/", "id": "CR", "noun": "summary"},
+    "gap": {"prefix": "gap_analyses/", "id": "GA", "noun": "gap analysis"},
+}
+_LIST_FIELDS = ("id", "file_name", "file_size", "questionnaire_name", "questionnaire_size", "created_by", "created_at")
+
+
+def _kind(kind):
+    if kind not in SAVED:
+        raise ToolError("Unknown tool")
+    return SAVED[kind]
 
 
 def _can_see(rec, actor):
@@ -119,46 +129,56 @@ def _can_see(rec, actor):
     return SETTINGS.get("open_access") or actor == rec.get("created_by") or actor in ADMIN_USERS
 
 
-def _cr_path(cid):
-    if not _CR_ID.fullmatch(str(cid or "")):
-        raise ToolError("Unknown saved summary")
-    return f"{CR_PREFIX}{cid}.json"
+def _saved_path(kind, sid):
+    k = _kind(kind)
+    if not re.fullmatch(k["id"] + r"[0-9a-f]{10}", str(sid or "")):
+        raise ToolError(f"Unknown saved {k['noun']}")
+    return f"{k['prefix']}{sid}.json"
+
+
+def _save(kind, actor, text, **fields):
+    """Stores the result text with who/when and the source file names (never the uploaded files)."""
+    rec = dict(fields, id=new_id(SAVED[kind]["id"]), created_by=actor, created_at=now_iso(), result=text)
+    try:
+        get_store().write_json(_saved_path(kind, rec["id"]), rec)
+        saved = {k: rec[k] for k in _LIST_FIELDS if k in rec}
+    except Exception as e:  # noqa: BLE001  - the result is still shown even if saving fails
+        saved = {"error": f"The {SAVED[kind]['noun']} could not be saved: {e}"}
+    return {"result": text, "saved": saved}
 
 
 def cr_summary_saved(actor, filename, data):
     """Runs the CR summary (unchanged) and saves the result. Returns {'result', 'saved'}."""
-    text = cr_summary(filename, data)
-    rec = {"id": new_id("CR"), "file_name": filename, "file_size": len(data), "created_by": actor,
-           "created_at": now_iso(), "result": text}
-    try:
-        get_store().write_json(_cr_path(rec["id"]), rec)
-        saved = {k: rec[k] for k in ("id", "file_name", "created_by", "created_at")}
-    except Exception as e:  # noqa: BLE001  - the summary is still shown even if saving fails
-        saved = {"error": f"The summary could not be saved: {e}"}
-    return {"result": text, "saved": saved}
+    return _save("cr", actor, cr_summary(filename, data), file_name=filename, file_size=len(data))
 
 
-def list_cr(actor, limit=500):
+def gap_analysis_saved(actor, brd_name, brd_data, q_name, q_data):
+    """Runs the BRD gap analysis (unchanged) and saves the result. Returns {'result', 'saved'}."""
+    return _save("gap", actor, gap_analysis(brd_name, brd_data, q_name, q_data), file_name=brd_name,
+                 file_size=len(brd_data), questionnaire_name=q_name, questionnaire_size=len(q_data))
+
+
+def list_saved(kind, actor, limit=500):
     store, out = get_store(), []
-    for p in store.list(CR_PREFIX):
+    for p in store.list(_kind(kind)["prefix"]):
         rec = store.read_json(p, None)
         if isinstance(rec, dict) and _can_see(rec, actor):
-            out.append({k: rec.get(k) for k in ("id", "file_name", "file_size", "created_by", "created_at")})
+            out.append({k: rec.get(k) for k in _LIST_FIELDS if k in rec})
     out.sort(key=lambda r: r.get("created_at") or "", reverse=True)
     return out[:limit]
 
 
-def get_cr(actor, cid):
-    rec = get_store().read_json(_cr_path(cid), None)
+def get_saved(kind, actor, sid):
+    rec = get_store().read_json(_saved_path(kind, sid), None)
     if not isinstance(rec, dict) or not _can_see(rec, actor):
-        raise ToolError("Unknown saved summary")
+        raise ToolError(f"Unknown saved {SAVED[kind]['noun']}")
     return rec
 
 
-def delete_cr(actor, cid):
-    get_cr(actor, cid)
-    get_store().delete(_cr_path(cid))
-    return {"deleted": cid}
+def delete_saved(kind, actor, sid):
+    get_saved(kind, actor, sid)
+    get_store().delete(_saved_path(kind, sid))
+    return {"deleted": sid}
 
 
 def gap_analysis(brd_name, brd_data, q_name, q_data):

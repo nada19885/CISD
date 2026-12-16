@@ -1214,7 +1214,7 @@
           h("dt", { text: "Generated" }), h("dd", { text: stamp }))),
       h("div", { class: "report-note", text: "AI-generated analysis of the uploaded document. Verify it against the source before relying on it." }),
       sections);
-    var status = meta.generated ? badge("Saved summary" + (meta.by ? " · " + meta.by : ""), "ok")
+    var status = meta.generated ? badge("Saved" + (meta.by ? " · " + meta.by : ""), "ok")
       : saved && saved.id ? badge("Analysis complete · saved", "ok")
       : saved && saved.error ? h("span", null, badge("Analysis complete", "ok"), " ", h("span", { class: "error small", text: saved.error }))
       : badge("Analysis complete", "ok");
@@ -1233,38 +1233,48 @@
       if (!f.files[0]) return toast("Please upload a Change Request document.", true);
       var fd = new FormData(); fd.append("cr", f.files[0]);
       runTool("/api/tools/cr", fd, out, btn, { title: "Change Request Summary", sourceLabel: "Change Request", source: f.files[0].name,
-        onDone: function () { loadSavedCR(savedBox, out); } });
+        onDone: function () { loadSaved("cr", savedBox, out); } });
     } });
     v.appendChild(h("div", { class: "card" }, h("h2", { text: "Summarize Change Requests" }), h("p", { class: "muted", text: "Analyze functional changes, extract operational dependencies, and highlight security scopes." }),
       field("Upload Change Request Document (PDF/DOCX)", f), h("div", { class: "row", style: "margin-top:10px" }, btn)));
     v.appendChild(h("div", { class: "card" }, h("h2", { text: "Summary" }), out));
     v.appendChild(h("div", { class: "card" }, h("h2", { text: "Saved summaries" }),
       h("p", { class: "muted small", text: "Every summary is saved automatically (the summary only, not the uploaded document)." }), savedBox));
-    loadSavedCR(savedBox, out);
+    loadSaved("cr", savedBox, out);
   }
-  function loadSavedCR(box, out) {
+  var SAVED_TOOLS = {
+    cr: { title: "Change Request Summary", sourceLabel: "Change Request", empty: "No saved summaries yet.",
+      cols: ["Change Request document"], cells: function (r) { return [r.file_name]; }, source: function (r) { return r.file_name; } },
+    gap: { title: "BRD vs ISRA Questionnaire - Gap Analysis", sourceLabel: "Documents", empty: "No saved gap analyses yet.",
+      cols: ["Business Requirements Document", "ISRA questionnaire"], cells: function (r) { return [r.file_name, r.questionnaire_name || "—"]; },
+      source: function (r) { return r.file_name + " · " + (r.questionnaire_name || ""); } }
+  };
+  // Saved results of a tool: newest first, open into the result card, delete, filter.
+  function loadSaved(kind, box, out) {
+    var cfg = SAVED_TOOLS[kind], base = "/api/tools/" + kind + "/saved";
     clear(box).appendChild(h("p", { class: "muted", text: "Loading…" }));
-    api("GET", "/api/tools/cr/saved").then(function (list) {
+    api("GET", base).then(function (list) {
       clear(box);
-      if (!list.length) { box.appendChild(h("p", { class: "muted", text: "No saved summaries yet." })); return; }
+      if (!list.length) { box.appendChild(h("p", { class: "muted", text: cfg.empty })); return; }
       var filter = h("input", { type: "text", placeholder: "Filter by document name or user" });
       var t = h("table", { class: "data" });
       function draw() {
-        clear(t).appendChild(h("tr", null, ["Change Request document", "Summarised", "By", ""].map(function (x) { return h("th", { text: x }); })));
+        clear(t).appendChild(h("tr", null, cfg.cols.concat(["Saved", "By", ""]).map(function (x) { return h("th", { text: x }); })));
         var q = filter.value.trim().toLowerCase();
-        list.filter(function (r) { return !q || (r.file_name + " " + r.created_by).toLowerCase().indexOf(q) >= 0; }).forEach(function (r) {
-          t.appendChild(h("tr", null, h("td", { text: r.file_name }), h("td", { text: when(r.created_at) }), h("td", { text: r.created_by }),
+        list.filter(function (r) { return !q || (cfg.cells(r).join(" ") + " " + r.created_by).toLowerCase().indexOf(q) >= 0; }).forEach(function (r) {
+          t.appendChild(h("tr", null, cfg.cells(r).map(function (c) { return h("td", { text: c }); }),
+            h("td", { text: when(r.created_at) }), h("td", { text: r.created_by }),
             h("td", { class: "nowrap" },
               h("button", { class: "btn small", text: "Open", onclick: function () {
-                api("GET", "/api/tools/cr/saved/" + r.id).then(function (rec) {
-                  clear(out).appendChild(toolReport(rec.result, { title: "Change Request Summary", sourceLabel: "Change Request",
-                    source: rec.file_name, generated: rec.created_at, by: rec.created_by }));
+                api("GET", base + "/" + r.id).then(function (rec) {
+                  clear(out).appendChild(toolReport(rec.result, { title: cfg.title, sourceLabel: cfg.sourceLabel,
+                    source: cfg.source(rec), generated: rec.created_at, by: rec.created_by }));
                   out.scrollIntoView({ behavior: "smooth", block: "start" });
                 }).catch(function (e) { toast(e.message, true); });
               } }), " ",
               h("button", { class: "btn small", text: "Delete", onclick: function () {
-                confirmAction("Delete saved summary", "Delete the saved summary of " + r.file_name + "? This cannot be undone.", function () {
-                  return api("DELETE", "/api/tools/cr/saved/" + r.id).then(function () { toast("Deleted"); loadSavedCR(box, out); });
+                confirmAction("Delete saved result", "Delete the saved result for " + cfg.cells(r).join(" + ") + "? This cannot be undone.", function () {
+                  return api("DELETE", base + "/" + r.id).then(function () { toast("Deleted"); loadSaved(kind, box, out); });
                 }, "Delete");
               } }))));
         });
@@ -1277,16 +1287,21 @@
   function renderGap(v) {
     v.appendChild(h("h1", { text: "Inconsistency & Gap Detector" }));
     var brd = h("input", { type: "file", accept: ".pdf,.docx" }), q = h("input", { type: "file", accept: ".xlsx,.csv" }); var out = h("div", { class: "md" });
+    var savedBox = h("div");
     var btn = h("button", { class: "btn primary", text: "🔍 Execute Gap Detection Engine", onclick: function () {
       if (!brd.files[0] || !q.files[0]) return toast("Upload both the BRD and the completed ISRA questionnaire.", true);
       var fd = new FormData(); fd.append("brd", brd.files[0]); fd.append("questionnaire", q.files[0]);
-      runTool("/api/tools/gap", fd, out, btn, { title: "BRD vs ISRA Questionnaire - Gap Analysis", sourceLabel: "Documents", source: brd.files[0].name + " · " + q.files[0].name });
+      runTool("/api/tools/gap", fd, out, btn, { title: "BRD vs ISRA Questionnaire - Gap Analysis", sourceLabel: "Documents", source: brd.files[0].name + " · " + q.files[0].name,
+        onDone: function () { loadSaved("gap", savedBox, out); } });
     } });
     v.appendChild(h("div", { class: "card" }, h("h2", { text: "Cross-Reference Business Requirements against Commitments" }),
       h("p", { class: "muted", text: "Cross-examine draft functional specifications (BRDs) against submitted ISRA Questionnaire answers to expose hidden operational contradictions." }),
       h("div", { class: "grid2" }, field("1. Business Requirements Document (PDF/DOCX)", brd), field("2. Completed ISRA Questionnaire (Excel)", q)),
       h("div", { class: "row", style: "margin-top:10px" }, btn)));
     v.appendChild(h("div", { class: "card" }, h("h2", { text: "Gaps and inconsistencies" }), out));
+    v.appendChild(h("div", { class: "card" }, h("h2", { text: "Saved gap analyses" }),
+      h("p", { class: "muted small", text: "Every gap analysis is saved automatically (the result only, not the uploaded documents)." }), savedBox));
+    loadSaved("gap", savedBox, out);
   }
 
   // Printing: the report is printed from its own blank page that carries only the styles below, so the host page's
