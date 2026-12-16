@@ -84,13 +84,44 @@
   }
   function $(id) { return document.getElementById(id); }
   function clear(el) { while (el.firstChild) el.removeChild(el.firstChild); return el; }
+  // Plain-language display of an answer value: no "value:" labels, no JSON.
+  var FIELD_LABELS = { regular_days: "Regular users", admin_days: "Admins", days: "Threshold", enforced: "Enforced",
+    applicable_data_present: "Data present", "protected": "Protected", method: "Method", algorithm: "Algorithm",
+    key_length: "Key length", evidence_from_production: "Evidence from production", internal: "Internal", external: "External", total: "Total" };
+  function unwrapVal(v) {
+    if (typeof v === "string" && /^\s*\{[\s\S]*\}\s*$/.test(v)) { try { var p = JSON.parse(v); if (p && typeof p === "object") return unwrapVal(p); } catch (e) { /* plain text */ } }
+    if (v && typeof v === "object" && !Array.isArray(v) && "value" in v) {
+      var inner = unwrapVal(v.value);
+      if (inner && typeof inner === "object" && !Array.isArray(inner)) {
+        var out = {}; Object.keys(inner).forEach(function (k) { out[k] = inner[k]; });
+        Object.keys(v).forEach(function (k) { if (k !== "value" && (out[k] === undefined || out[k] === null || out[k] === "")) out[k] = v[k]; });
+        return out;
+      }
+      if (inner !== v.value) { var c = {}; Object.keys(v).forEach(function (k) { c[k] = v[k]; }); c.value = inner; return c; }
+    }
+    return v;
+  }
   function fmt(v) {
+    v = unwrapVal(v);
     if (v === null || v === undefined || v === "") return "—";
     if (Array.isArray(v)) return v.map(fmtItem).join("; ");
     if (typeof v === "object" && ("start" in v || "end" in v) && Object.keys(v).length <= 2) return (v.start || "?") + " → " + (v.end || "?");
-    if (typeof v === "object") return Object.keys(v).filter(function (k) { return v[k] !== null && v[k] !== "" && v[k] !== undefined; })
-      .sort(function (a, b) { return (b === "value") - (a === "value"); })
-      .map(function (k) { return k.replace(/_/g, " ") + ": " + fmtItem(v[k]); }).join("; ");
+    if (typeof v === "object") {
+      var has = function (k) { return v[k] !== null && v[k] !== undefined && v[k] !== ""; };
+      var parts = [];
+      if (has("value")) parts.push(fmtItem(v.value) + (has("days") ? " (" + v.days + " days)" : ""));
+      if (has("enforced") && /^no$/i.test(String(v.enforced))) parts.push("Not enforced");
+      else if (has("enforced") && !("regular_days" in v && has("regular_days"))) parts.push("Enforced: " + v.enforced);
+      var order = ["regular_days", "admin_days"];
+      Object.keys(v).sort(function (x, y) { return (order.indexOf(x) + 1 || 99) - (order.indexOf(y) + 1 || 99); }).forEach(function (k) {
+        if (!has(k) || k === "value" || k === "detail" || k === "enforced" || (k === "days" && has("value"))) return;
+        var lab = FIELD_LABELS[k] || (k.charAt(0).toUpperCase() + k.slice(1).replace(/_/g, " "));
+        parts.push(lab + ": " + fmtItem(v[k]) + (/_days$|^days$/.test(k) ? " days" : ""));
+      });
+      var main = parts.join("; ");
+      if (has("detail") && main.indexOf(v.detail) < 0) main = main ? main + " — " + v.detail : String(v.detail);
+      return main || "—";
+    }
     return String(v);
   }
   // structured answers: list of records -> small table, record -> key/value list
@@ -514,15 +545,23 @@
     if (S.lastJobError) c.appendChild(h("div", { class: "card" }, h("h3", { text: "Last job failed" }), h("pre", { class: "mono small error", text: S.lastJobError })));
     var facts = st.facts || [];
     c.appendChild(h("div", { class: "card" },
-      (st.conflicts || []).length ? h("div", { class: "stale", text: (st.conflicts || []).length + " conflict group(s) detected - resolve them on the Questions tab." }) : null,
+      conflictNotice(st),
       h("details", null, h("summary", { class: "sum-h", text: "Extracted facts (" + facts.length + ") - what the model read from the documents" }),
         factTable(facts.slice(0, 300)), facts.length > 300 ? h("p", { class: "muted", text: "Showing the first 300." }) : null)));
+  }
+  // Fact-level disagreements are input to the answers, not tasks: only a question left in "conflict" needs the analyst.
+  function conflictNotice(st) {
+    var open = Object.keys(st.answers || {}).filter(function (q) { return st.answers[q].status === "conflict" && !st.answers[q].overridden; });
+    var groups = (st.conflicts || []).length;
+    if (open.length) return h("div", { class: "stale", text: open.length + " question(s) have conflicting evidence and need your decision on the Questions tab: " + open.join(", ") + "." });
+    if (groups) return h("p", { class: "muted small", text: "The documents disagree on " + groups + " point(s) (marked \"differs\" in the facts below). The answers already took them into account; nothing needs resolving unless a question shows \"conflict\"." });
+    return null;
   }
   function factTable(facts) {
     var t = h("table", { class: "data" }, h("tr", null, ["Fact", "Attribute", "Value", "Assertion", "Status", ""].map(function (x) { return h("th", { text: x }); })));
     facts.forEach(function (f) {
       t.appendChild(h("tr", null, h("td", { class: "mono", text: f.fact_id }), h("td", { class: "mono small", text: f.attribute || f.fact_type || "" }),
-        h("td", { text: fmt(f.value) }), h("td", { class: "small", text: f.assertion_type || "" }), h("td", { class: "small" }, f.status || "", f.from_ocr ? h("div", null, ocrBadge()) : null),
+        h("td", { text: fmt(f.value) }), h("td", { class: "small", text: f.assertion_type || "" }), h("td", { class: "small" }, f.status || "", f.conflict_id ? h("div", null, badge("differs " + f.conflict_id, "warn")) : null, f.from_ocr ? h("div", null, ocrBadge()) : null),
         h("td", null, evBtn([f.fact_id], [], f.fact_id))));
     });
     return t;

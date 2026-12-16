@@ -112,5 +112,19 @@ llm.set_backend(lambda system, user: (calls.append(1), r'{"answers": [{"path": "
 obj, m = llm.complete_json("T", "s", "u")
 check(m["attempts"] == 1 and obj["answers"][0]["path"] == "C:\\inetpub\\wwwroot", "such a reply needs no retry")
 
+# ---- structured answers nested one level too deep ({"value": "{...}"}) are flattened --------------------------------
+from cisd.isra import rules  # noqa: E402
+
+nested = '{"admin_days":null,"enforced":"No","regular_days":null}'
+env = answers._envelope({"question_id": "AC03", "status": "answered", "answer": {"value": nested}, "fact_ids": ["F1"]},
+                        {"F1"}, {}, [{"fact_id": "F1", "evidence": []}])
+check(env["value"] == {"admin_days": None, "enforced": "No", "regular_days": None}, "a nested JSON answer is flattened when stored")
+old_state = {"answers": {"AC03": {"status": "answered", "value": {"value": nested}}}}   # saved before the fix
+r = rules.evaluate_control("AC03", old_state, {"ad": "Hybrid", "internal": True, "external": True})
+check(r["validation"] == "Non-Compliant" and "not enforced" in r["validation_reason"],
+      "AC03 'enforced: No' inside a nested answer is read by the rule (Non-Compliant, not 'not reported')")
+check(rules.answer_display(old_state, "AC03") == "Not enforced", "the report shows 'Not enforced', not JSON")
+check(answers.unwrap_answer({"value": "Yes", "detail": "x"}) == {"value": "Yes", "detail": "x"}, "normal answers are unchanged")
+
 print("\nALL PASSED" if not fails else "\nFAILED: %d" % len(fails))
 sys.exit(1 if fails else 0)

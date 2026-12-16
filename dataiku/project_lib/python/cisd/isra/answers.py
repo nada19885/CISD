@@ -105,6 +105,32 @@ def answer_all(state, blocks, on_progress=None):
     return results, meta
 
 
+def unwrap_answer(v):
+    """The model sometimes nests a structured answer one level too deep, as {"value": {...}} or
+    {"value": "{\"enforced\": \"No\", ...}"}, or returns the object as a JSON string. Flatten it so that rules,
+    UI and export see the real fields (e.g. enforced / regular_days)."""
+    if isinstance(v, str):
+        t = v.strip()
+        if t.startswith("{") and t.endswith("}"):
+            try:
+                parsed = json.loads(t)
+            except ValueError:
+                return v
+            return unwrap_answer(parsed) if isinstance(parsed, dict) else v
+        return v
+    if isinstance(v, dict) and "value" in v:
+        inner = unwrap_answer(v["value"]) if isinstance(v["value"], (str, dict)) else v["value"]
+        if isinstance(inner, dict):
+            out = dict(inner)
+            for k, x in v.items():
+                if k != "value" and (out.get(k) in (None, "") or k not in out):
+                    out[k] = x
+            return out
+        if inner is not v["value"]:
+            return dict(v, value=inner)
+    return v
+
+
 def _envelope(a, fact_ids, block_map, facts):
     flags = []
     fids = [f for f in (a.get("fact_ids") or []) if f in fact_ids]
@@ -121,7 +147,7 @@ def _envelope(a, fact_ids, block_map, facts):
                 if b not in bids:
                     bids.append(b)
     status = a.get("status")
-    answer = a.get("answer")
+    answer = unwrap_answer(a.get("answer"))
     if status == "answered" and not fids and not bids:
         status, flags = "unknown", flags + ["answer_without_evidence_rejected"]
         answer = None
@@ -129,7 +155,7 @@ def _envelope(a, fact_ids, block_map, facts):
         answer = None
     alts = []
     for alt in a.get("alternatives") or []:
-        alts.append({"answer": alt.get("answer"), "fact_ids": [f for f in alt.get("fact_ids") or [] if f in fact_ids]})
+        alts.append({"answer": unwrap_answer(alt.get("answer")), "fact_ids": [f for f in alt.get("fact_ids") or [] if f in fact_ids]})
     return {
         "question_id": a["question_id"], "ai_value": answer, "value": answer, "status": status,
         "explanation": (a.get("explanation") or "")[:1500], "fact_ids": fids, "evidence_block_ids": bids,
@@ -147,7 +173,7 @@ def eff(state, qid):
         return None
     if a.get("status") in ("unknown", "conflict") and not a.get("overridden"):
         return None
-    return a.get("value")
+    return unwrap_answer(a.get("value"))
 
 
 def eff_enum(state, qid, allowed):

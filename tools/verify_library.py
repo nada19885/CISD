@@ -18,7 +18,7 @@ MANIFEST = {
     "facts.py": "cf0d3c452130e69d",
     "ingest.py": "33fac3abf50a4dc0",
     "isra/__init__.py": "e3b0c44298fc1c14",
-    "isra/answers.py": "6c35664eaa762428",
+    "isra/answers.py": "e49d0d88a86bba72",
     "isra/catalogue.py": "cd507a6800634ddd",
     "isra/export.py": "d3c120eb14a55c43",
     "isra/risk.py": "1efd3360f9231ff5",
