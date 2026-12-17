@@ -40,7 +40,6 @@ svg .hd{fill:var(--navy)}
 svg .in{fill:var(--panel);stroke:none}
 svg .ai{fill:none;stroke:var(--ai);stroke-width:2}
 svg .ar{stroke:currentColor;stroke-width:1.6;fill:none}
-svg .ard{stroke:var(--mute);stroke-width:1.4;fill:none;stroke-dasharray:5 4}
 svg text{fill:currentColor;font-size:13px}
 svg .th{fill:#fff;font-weight:600;font-size:14px}
 svg .sm{font-size:12px;fill:var(--mute)}
@@ -83,7 +82,7 @@ footer.band{color:var(--mute);font-size:14px;border-top:1px solid var(--line)}
   </div>
 </header>
 <nav class="band" aria-label="Sections"><div class="wrap scroll">
-  <a href="#system">System</a><a href="#isra">ISRA flow</a><a href="#pt">PT flow</a><a href="#tools">CR and BRD tools</a><a href="#components">Components</a><a href="#data">Stored data</a><a href="#guardrails">Guardrails</a><a href="#deploy">Deployment</a>
+  <a href="#system">System</a><a href="#isra">ISRA flow</a><a href="#pt">PT flow</a><a href="#tools">CR and BRD tools</a><a href="#components">Components</a><a href="#data">Stored data</a><a href="#guardrails">Guardrails</a>
 </div></nav>
 
 <section class="band" id="system"><div class="wrap">
@@ -91,10 +90,9 @@ footer.band{color:var(--mute);font-size:14px;border-top:1px solid var(--line)}
   <p class="lead">The browser talks only to the webapp backend. The backend runs the project library, which is the only part that calls the models or touches storage.</p>
   <figure>
     <div class="scroll">
-    <svg class="sys" viewBox="0 0 1120 560" role="img" aria-label="Users reach a Dataiku standard webapp over Dataiku sign-on. Its Flask backend runs the cisd project library, which calls two LLM Mesh models and reads and writes the cisd_workbench managed folder, producing Word reports. Code is installed from a repository ZIP by a notebook installer.">
+    <svg class="sys" viewBox="0 0 1120 560" role="img" aria-label="Users reach a Dataiku standard webapp over Dataiku sign-on. Its Flask backend runs the cisd project library, which calls two LLM Mesh models and reads and writes the cisd_workbench managed folder, producing Word reports.">
       <defs>
         <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker>
-        <marker id="am" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#7d939b"/></marker>
       </defs>
 
       <!-- trust boundary -->
@@ -173,14 +171,6 @@ footer.band{color:var(--mute);font-size:14px;border-top:1px solid var(--line)}
       <text x="1029" y="404" text-anchor="middle">ISRA report</text>
       <text x="1029" y="426" text-anchor="middle">PT report</text>
 
-      <!-- deployment -->
-      <rect class="bx" x="16" y="440" width="150" height="70" rx="8"/>
-      <text class="bt" x="91" y="468" text-anchor="middle">Code repository</text>
-      <text class="sm" x="91" y="488" text-anchor="middle">ZIP download</text>
-      <rect class="bx" x="226" y="440" width="200" height="70" rx="8"/>
-      <text class="bt" x="326" y="468" text-anchor="middle">Installer notebook</text>
-      <text class="sm" x="326" y="488" text-anchor="middle">checks, writes, restarts</text>
-
       <!-- arrows -->
       <path class="ar" d="M166 230 H222" marker-end="url(#a)"/>
       <text class="sm" x="194" y="222" text-anchor="middle">HTTPS</text>
@@ -192,14 +182,9 @@ footer.band{color:var(--mute);font-size:14px;border-top:1px solid var(--line)}
       <text class="sm" x="709" y="352" text-anchor="middle">read / write</text>
       <path class="ar" d="M906 400 H950" marker-end="url(#a)"/>
       <text class="sm" x="928" y="392" text-anchor="middle">exports</text>
-      <path class="ard" d="M166 475 H222" marker-end="url(#am)"/>
-      <text class="sm" x="194" y="467" text-anchor="middle">upload</text>
-      <path class="ard" d="M426 475 H472" marker-end="url(#am)"/>
-      <path class="ard" d="M326 440 V354" marker-end="url(#am)"/>
-      <text class="sm" x="334" y="426">code</text>
     </svg>
     </div>
-    <figcaption>Boxes outlined in teal call a model; everything else is ordinary Python. Dashed arrows are the deployment path, not runtime traffic. Model names are the LLM Mesh ids configured in <code>config.py</code>.</figcaption>
+    <figcaption>Boxes outlined in teal call a model; everything else is ordinary Python. Model names are the LLM Mesh ids configured in <code>config.py</code>.</figcaption>
   </figure>
 </div></section>
 
@@ -296,18 +281,6 @@ footer.band{color:var(--mute);font-size:14px;border-top:1px solid var(--line)}
     <li><b>Bounded retries</b>Each model call retries at most twice, then degrades safely instead of failing the whole run.</li>
     <li><b>Access and audit</b>User identity from Dataiku sign-on; per-assessment access control (open during testing); every change audited.</li>
   </ul>
-</div></section>
-
-<section class="band" id="deploy"><div class="wrap">
-  <h2>Deployment and updates</h2>
-  <p class="lead">Code lives in the repository; the approved templates do not. An installer notebook replaces hand-copying.</p>
-  <ol class="flow">
-    <li><span class="tag">code</span><b>Download ZIP</b><span>From the repository</span></li>
-    <li class="hu"><span class="tag">admin</span><b>Upload</b><span>Into the managed folder</span></li>
-    <li><span class="tag">code</span><b>Check</b><span>Every module parses; every import resolves; nothing is written if a check fails</span></li>
-    <li><span class="tag">code</span><b>Install</b><span>Writes changed library files and webapp tabs, keeps backups, reads everything back</span></li>
-    <li><span class="tag">code</span><b>Restart</b><span>Backend restarts and loads the new code</span></li>
-  </ol>
 </div></section>
 
 <footer class="band"><div class="wrap">CISD Assessment Workbench · architecture overview, drawn from the current code.</div></footer>

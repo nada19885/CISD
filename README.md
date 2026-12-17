@@ -40,7 +40,7 @@ Model reasoning (`<think>`) is discarded. Request content is never logged.
 
 ## Architecture
 
-`docs/architecture.html` is a one-page, high-level architecture overview. It covers the system diagram, the ISRA and PT flows, the CR and BRD tools, the components, the stored data, the guardrails and deployment. Open it in a browser.
+`docs/architecture.html` is a one-page, high-level architecture overview. It covers the system diagram, the ISRA and PT flows, the CR and BRD tools, the components, the stored data and the guardrails. Open it in a browser.
 
 ## Repository layout
 
