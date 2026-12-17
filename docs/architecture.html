@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>CISD Workbench architecture</title>
-<meta name="claude:search" content="A high-level architecture page for an AI-assisted security assessment workbench that runs inside Dataiku. It shows a system diagram of the webapp, project library, LLM Mesh models and managed-folder storage, then the step-by-step ISRA and penetration-test report pipelines, the two document tools, what is stored, and the guardrails. Navy and teal technical overview, like a solution architecture sheet.">
+<meta name="claude:search" content="A high-level architecture page for an AI-assisted security assessment workbench that runs inside Dataiku. It shows the four use cases at a glance, a system diagram of the webapp, project library, LLM Mesh models and managed-folder storage, then the step-by-step ISRA and penetration-test report pipelines with how criticality is decided, the two document tools, what is stored, and the guardrails. Navy and teal technical overview, like a solution architecture sheet.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
 <style>
@@ -68,6 +68,17 @@ code{font-family:Consolas,"Courier New",monospace;font-size:.92em;background:var
 ul.g{margin:0;padding:0;list-style:none;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:12px 28px}
 ul.g li{padding-left:16px;border-left:3px solid var(--acc)}
 ul.g b{display:block}
+.bands{display:grid;grid-template-columns:11fr 5fr 6fr 5fr;gap:4px;margin:10px 0 6px}
+.bands div{padding:8px 10px;border-radius:4px;font-size:14px;font-weight:600;color:#fff}
+.bands span{display:block;font-weight:400;font-size:13px;opacity:.9}
+.inputs{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0 4px;padding:0;list-style:none}
+.inputs li{background:var(--box);border:1px solid var(--line);border-radius:14px;padding:3px 10px;font-size:14px}
+.steps{list-style:none;margin:18px 0 0;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));gap:10px;counter-reset:r}
+.steps li{counter-increment:r;padding:10px 12px;background:var(--panel);border-radius:6px;font-size:14px}
+.steps li::before{content:counter(r);display:inline-grid;place-items:center;width:22px;height:22px;border-radius:50%;background:var(--teal);color:light-dark(#fff,#062026);font-size:12px;font-weight:700;margin-right:8px}
+.card ul{margin:6px 0 0;padding-left:18px}.card li{margin:3px 0}
+.crit{margin-top:22px}
+@media(min-width:900px){.steps{grid-template-columns:repeat(3,minmax(0,1fr))}}
 footer.band{color:var(--mute);font-size:14px;border-top:1px solid var(--line)}
 @media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start;white-space:normal}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mute);font-weight:500}.stack td:empty{display:none}}
 </style>
@@ -82,10 +93,26 @@ footer.band{color:var(--mute);font-size:14px;border-top:1px solid var(--line)}
   </div>
 </header>
 <nav class="band" aria-label="Sections"><div class="wrap scroll">
-  <a href="#system">System</a><a href="#isra">ISRA flow</a><a href="#pt">PT flow</a><a href="#tools">CR and BRD tools</a><a href="#components">Components</a><a href="#data">Stored data</a><a href="#guardrails">Guardrails</a>
+  <a href="#glance">At a glance</a><a href="#system">System</a><a href="#isra">ISRA flow</a><a href="#pt">PT flow</a><a href="#tools">CR and BRD tools</a><a href="#components">Components</a><a href="#data">Stored data</a><a href="#roles">Who does what</a><a href="#guardrails">Guardrails</a>
 </div></nav>
 
-<section class="band" id="system"><div class="wrap">
+<section class="band" id="glance"><div class="wrap">
+  <h2>Four use cases, one pattern: AI reads and drafts, people decide</h2>
+  <p class="lead">Each use case turns uploaded documents into a reviewed result. The model never decides compliance or invents findings; it extracts and drafts from the evidence it is given.</p>
+  <div class="scroll">
+  <table class="stack">
+    <thead><tr><th>Use case</th><th>Input</th><th>AI does</th><th>People do</th><th>Output</th></tr></thead>
+    <tbody>
+      <tr><td>ISRA report</td><td>Business and technical questionnaires, BRD, diagrams, VA report, previous assessments</td><td>Reads images, extracts facts, answers template questions, drafts risks</td><td>Correct answers, decide controls, approve findings, fill report details</td><td>ISRA report in the approved Word template</td></tr>
+      <tr><td>Grey Box PT report</td><td>Testing results, tester notes, screenshots, scope documents</td><td>Reads screenshots, lists finding candidates, fills scope, drafts finding text</td><td>Confirm or reject candidates, set ratings, approve findings</td><td>PT report in the approved Word template</td></tr>
+      <tr><td>CR Summarizer</td><td>One Change Request (PDF or Word)</td><td>Summarises scope, security implications and key points</td><td>Read, print or reuse; results kept for later</td><td>Saved summary, printable as PDF</td></tr>
+      <tr><td>BRD Gap Detector</td><td>BRD plus the completed ISRA questionnaire</td><td>Lists contradictions between what the BRD says and what the questionnaire declares</td><td>Follow up each gap with the application team</td><td>Saved gap table with severities</td></tr>
+    </tbody>
+  </table>
+  </div>
+</div></section>
+
+<section class="band alt" id="system"><div class="wrap">
   <h2>One project, four layers</h2>
   <p class="lead">The browser talks only to the webapp backend. The backend runs the project library, which is the only part that calls the models or touches storage.</p>
   <figure>
@@ -186,9 +213,18 @@ footer.band{color:var(--mute);font-size:14px;border-top:1px solid var(--line)}
     </div>
     <figcaption>Boxes outlined in teal call a model; everything else is ordinary Python. Model names are the LLM Mesh ids configured in <code>config.py</code>.</figcaption>
   </figure>
+  <h3 style="margin-top:26px">How a run works</h3>
+  <ol class="steps">
+    <li>The user uploads documents and clicks a step; the browser calls the backend.</li>
+    <li>The backend checks the user's access and starts a background job.</li>
+    <li>The library runs the steps in order, calling the models only with the evidence for that step.</li>
+    <li>After each step the assessment is saved to the managed folder, with an audit entry.</li>
+    <li>The page follows the job's progress, then shows results for review and editing.</li>
+    <li>On export, the checks run, a frozen snapshot is taken and the Word report is generated.</li>
+  </ol>
 </div></section>
 
-<section class="band alt" id="isra"><div class="wrap flows">
+<section class="band" id="isra"><div class="wrap flows">
   <div>
     <h2>ISRA report: evidence first, criticality decides</h2>
     <p class="lead">One "Run all steps" job runs steps 2 to 6 in the background. Each AI step only reads evidence; applicability and compliance come from Python rules driven by the application's criticality.</p>
@@ -204,6 +240,31 @@ footer.band{color:var(--mute);font-size:14px;border-top:1px solid var(--line)}
       <li class="hu"><span class="tag">analyst</span><b>Review</b><span>Edit answers, decide controls, approve findings; all audited</span></li>
       <li><span class="tag">code</span><b>Export</b><span>Gates check completeness, then the approved ISRA template is filled</span></li>
     </ol>
+    <div class="cols crit">
+      <div class="card">
+        <h3>How criticality is decided</h3>
+        <p>Eight inputs from the answers are rated and added into an asset value:</p>
+        <ul class="inputs"><li>Internal or internet facing</li><li>Financial</li><li>Number of users</li><li>Confidentiality</li><li>Integrity</li><li>Availability (BCM BIA)</li><li>Transactional</li><li>Card data (PCI)</li></ul>
+        <div class="bands" role="img" aria-label="Asset value bands: Low 1 to 11, Medium 12 to 16, High 17 to 22, Crown Jewel 23 to 27">
+          <div style="background:#5f7f8a">Low<span>1–11</span></div><div style="background:#00849c">Medium<span>12–16</span></div><div style="background:#005365">High<span>17–22</span></div><div style="background:#00303f">Crown Jewel<span>23–27</span></div>
+        </div>
+        <p>Transactional, internet-facing or designated critical-infrastructure applications are Crown Jewel regardless of score. If an input is unknown, criticality stays pending rather than guessed.</p>
+      </div>
+      <div class="card">
+        <h3>What criticality changes</h3>
+        <ul>
+          <li>Which controls apply, across six domains: access control, cryptography, infrastructure, source code review, logging and monitoring, people.</li>
+          <li>Whether each applicable control is compliant, from the answers and fixed rules.</li>
+          <li>Each finding's severity, from impact × likelihood on a 5 × 5 matrix.</li>
+        </ul>
+        <h3 style="margin-top:14px">Ready to export when</h3>
+        <ul>
+          <li>Criticality and every control decision are final, with no open conflicts.</li>
+          <li>Every non-compliant control has a reviewed finding.</li>
+          <li>The QA checklist and issue date are completed.</li>
+        </ul>
+      </div>
+    </div>
   </div>
   <div id="pt">
     <h2>PT report: findings come only from the tester</h2>
@@ -217,10 +278,25 @@ footer.band{color:var(--mute);font-size:14px;border-top:1px solid var(--line)}
       <li class="hu"><span class="tag">tester</span><b>Approve</b><span>Every field complete, including New or Existing</span></li>
       <li><span class="tag">code</span><b>Export</b><span>Approved findings fill the PT template</span></li>
     </ol>
+    <div class="cols crit">
+      <div class="card">
+        <h3>Ready to export when</h3>
+        <ul>
+          <li>Every candidate is confirmed or rejected, and every finding is approved.</li>
+          <li>Ratings, risk area, OWASP category and New/Existing are set.</li>
+          <li>Each screenshot has a tester caption, and the scope fields are confirmed.</li>
+          <li>The tools used are listed by the tester; they are never invented.</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3>A test with no findings</h3>
+        <p>An empty report is allowed only if the tester marks the test as completed. Otherwise missing results are reported as missing, not as "no vulnerabilities".</p>
+      </div>
+    </div>
   </div>
 </div></section>
 
-<section class="band" id="tools"><div class="wrap">
+<section class="band alt" id="tools"><div class="wrap">
   <h2>CR Summarizer and BRD Gap Detector keep their original logic</h2>
   <p class="lead">Same prompts and the same single model call as the earlier portal. Only the transport changed: a background job, a formatted report on screen, and a saved copy.</p>
   <div class="cols">
@@ -230,7 +306,7 @@ footer.band{color:var(--mute);font-size:14px;border-top:1px solid var(--line)}
   </div>
 </div></section>
 
-<section class="band alt" id="components"><div class="wrap">
+<section class="band" id="components"><div class="wrap">
   <h2>Components and what each one owns</h2>
   <div class="scroll">
   <table class="stack">
@@ -251,7 +327,7 @@ footer.band{color:var(--mute);font-size:14px;border-top:1px solid var(--line)}
   </div>
 </div></section>
 
-<section class="band" id="data"><div class="wrap">
+<section class="band alt" id="data"><div class="wrap">
   <h2>What is stored, and where</h2>
   <p class="lead">One managed folder holds everything; nothing is written outside the Dataiku project.</p>
   <div class="scroll">
@@ -266,6 +342,15 @@ footer.band{color:var(--mute);font-size:14px;border-top:1px solid var(--line)}
       <tr><td><code>cr_summaries/</code>, <code>gap_analyses/</code></td><td>Saved tool results: file names, user, time and result text</td></tr>
     </tbody>
   </table>
+  </div>
+</div></section>
+
+<section class="band" id="roles"><div class="wrap">
+  <h2>Who does what</h2>
+  <div class="cols">
+    <div class="card"><h3>CISD analyst</h3><p>Creates ISRA assessments, uploads documents, runs processing, corrects answers, decides controls, approves findings and exports the report. Also uses the CR Summarizer and the BRD Gap Detector.</p></div>
+    <div class="card"><h3>Pen tester</h3><p>Uploads testing evidence, confirms or rejects candidates, sets ratings, captions screenshots, approves findings and exports the PT report.</p></div>
+    <div class="card"><h3>Workbench administrator</h3><p>Keeps the approved templates in the managed folder, checks model connections on the Diagnostics page, and manages assessment access when open access is switched off.</p></div>
   </div>
 </div></section>
 
