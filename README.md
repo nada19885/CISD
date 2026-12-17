@@ -38,6 +38,10 @@ the vision model `MULTIMODAL_LLM_ID` only transcribes images (OCR). Document tex
 model as untrusted evidence: every prompt says so, and every output is validated against the known fact and block ids.
 Model reasoning (`<think>`) is discarded. Request content is never logged.
 
+## Architecture
+
+`docs/architecture.html` is a one-page, high-level architecture overview. It covers the system diagram, the ISRA and PT flows, the CR and BRD tools, the components, the stored data, the guardrails and deployment. Open it in a browser.
+
 ## Repository layout
 
 ```

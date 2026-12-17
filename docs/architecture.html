@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CISD Workbench architecture</title>
+<meta name="claude:search" content="A high-level architecture page for an AI-assisted security assessment workbench that runs inside Dataiku. It shows a system diagram of the webapp, project library, LLM Mesh models and managed-folder storage, then the step-by-step ISRA and penetration-test report pipelines, the two document tools, what is stored, and the guardrails. Navy and teal technical overview, like a solution architecture sheet.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
+<style>
+:root{color-scheme:light dark;
+  --bg:light-dark(#ffffff,#0b1a20);--ink:light-dark(#15232b,#e4eef1);--mute:light-dark(#566670,#9fb3ba);
+  --navy:light-dark(#00303f,#0f3f4f);--teal:light-dark(#005365,#5fc3d6);--acc:light-dark(#00849c,#4fd0e6);
+  --line:light-dark(#d6e0e4,#2a434c);--panel:light-dark(#eef4f6,#11262e);--box:light-dark(#ffffff,#0f2129);
+  --ai:light-dark(#00849c,#4fd0e6);--rule:light-dark(#3b4a52,#b8c7cc);--human:light-dark(#c2410c,#fb923c)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,"Segoe UI",Arial,sans-serif;overflow-x:clip}
+.band{padding-block:clamp(28px,4vw,56px);padding-inline:max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+header.band{background:#00303f;color:#fff;padding-bottom:clamp(20px,3vw,36px)}
+header h1{font-size:clamp(30px,4.4vw,48px);line-height:1.05;margin:0 0 12px;font-weight:700;letter-spacing:-.01em}
+header p{max-width:70ch;margin:0;color:#cfe6ec;font-size:17px}
+header .meta{margin-top:14px;font-size:14px;color:#9cc7d2}
+h2{font-size:clamp(22px,2.6vw,30px);line-height:1.15;margin:0 0 6px;color:var(--teal)}
+h3{font-size:17px;margin:0 0 6px}
+.lead{color:var(--mute);margin:0 0 20px;max-width:75ch}
+.alt{background:var(--panel)}
+.scroll{overflow-x:auto}
+nav.band{padding-block:10px;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--bg);z-index:2}
+nav .wrap{display:flex;gap:6px 18px;flex-wrap:wrap;font-size:14px}
+nav a{color:var(--teal);text-decoration:none;font-weight:600;padding:8px 0}
+nav a:hover{text-decoration:underline}
+figure{margin:0}
+figcaption{color:var(--mute);font-size:14px;margin-top:10px;max-width:80ch}
+svg.sys{width:100%;min-width:760px;height:auto;display:block;color:var(--ink);font-family:Inter,"Segoe UI",Arial,sans-serif}
+svg .bd{fill:none;stroke:var(--teal);stroke-width:1.5;stroke-dasharray:6 5}
+svg .bx{fill:var(--box);stroke:var(--line);stroke-width:1.5}
+svg .hd{fill:var(--navy)}
+svg .in{fill:var(--panel);stroke:none}
+svg .ai{fill:none;stroke:var(--ai);stroke-width:2}
+svg .ar{stroke:currentColor;stroke-width:1.6;fill:none}
+svg .ard{stroke:var(--mute);stroke-width:1.4;fill:none;stroke-dasharray:5 4}
+svg text{fill:currentColor;font-size:13px}
+svg .th{fill:#fff;font-weight:600;font-size:14px}
+svg .sm{font-size:12px;fill:var(--mute)}
+svg .lb{font-size:12px;fill:var(--teal);font-weight:600}
+svg .bt{fill:var(--teal);font-weight:600;font-size:13px}
+.flows{display:grid;grid-template-columns:minmax(0,1fr);gap:28px}
+.flow{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;counter-reset:s}
+.flow li{position:relative;background:var(--box);border:1px solid var(--line);border-top:4px solid var(--rule);border-radius:6px;padding:10px 12px 12px;counter-increment:s}
+.flow li.ai{border-top-color:var(--ai)}.flow li.hu{border-top-color:var(--human)}
+.flow b{display:block;font-size:15px;margin-bottom:2px}
+.flow b::before{content:counter(s) ". ";color:var(--mute);font-weight:500}
+.flow span{font-size:14px;color:var(--mute);display:block}
+.flow span.tag{display:inline-block;font-size:12px;color:#fff}
+.tag{display:inline-block;font-size:12px;font-weight:600;border-radius:10px;padding:1px 8px;margin-bottom:6px;color:#fff;background:var(--rule)}
+.ai .tag{background:var(--ai);color:light-dark(#fff,#062026)}.hu .tag{background:var(--human);color:light-dark(#fff,#2a1205)}
+.key{display:flex;gap:8px 18px;flex-wrap:wrap;font-size:14px;color:var(--mute);margin:0 0 14px}
+.key i{display:inline-block;width:22px;height:4px;border-radius:2px;vertical-align:middle;margin-right:6px}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:24px}
+.card{background:var(--box);border:1px solid var(--line);border-radius:8px;padding:18px 20px}
+.card p{margin:6px 0}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{text-align:left;vertical-align:top;padding:9px 12px;border-bottom:1px solid var(--line)}
+th{background:var(--navy);color:#fff;font-weight:600}
+td:first-child{font-weight:600;white-space:nowrap}
+code{font-family:Consolas,"Courier New",monospace;font-size:.92em;background:var(--panel);padding:0 4px;border-radius:3px;overflow-wrap:anywhere}
+ul.g{margin:0;padding:0;list-style:none;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:12px 28px}
+ul.g li{padding-left:16px;border-left:3px solid var(--acc)}
+ul.g b{display:block}
+footer.band{color:var(--mute);font-size:14px;border-top:1px solid var(--line)}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start;white-space:normal}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mute);font-weight:500}.stack td:empty{display:none}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+<header class="band">
+  <div class="wrap">
+    <h1>CISD Assessment Workbench: high-level architecture</h1>
+    <p>Everything runs inside the bank's Dataiku project. Analysts work in one webapp; its backend reads the uploaded documents, uses the bank's LLM Mesh models only to extract and draft from that evidence, applies deterministic rules, and fills the management-approved Word templates. Analysts and testers make every decision; all data stays in the project's managed folder.</p>
+    <div class="meta">Use cases: ISRA report · Grey Box PT report · CR Summarizer · BRD vs ISRA gap detector</div>
+  </div>
+</header>
+<nav class="band" aria-label="Sections"><div class="wrap scroll">
+  <a href="#system">System</a><a href="#isra">ISRA flow</a><a href="#pt">PT flow</a><a href="#tools">CR and BRD tools</a><a href="#components">Components</a><a href="#data">Stored data</a><a href="#guardrails">Guardrails</a><a href="#deploy">Deployment</a>
+</div></nav>
+
+<section class="band" id="system"><div class="wrap">
+  <h2>One project, four layers</h2>
+  <p class="lead">The browser talks only to the webapp backend. The backend runs the project library, which is the only part that calls the models or touches storage.</p>
+  <figure>
+    <div class="scroll">
+    <svg class="sys" viewBox="0 0 1120 560" role="img" aria-label="Users reach a Dataiku standard webapp over Dataiku sign-on. Its Flask backend runs the cisd project library, which calls two LLM Mesh models and reads and writes the cisd_workbench managed folder, producing Word reports. Code is installed from a repository ZIP by a notebook installer.">
+      <defs>
+        <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker>
+        <marker id="am" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#7d939b"/></marker>
+      </defs>
+
+      <!-- trust boundary -->
+      <rect class="bd" x="196" y="18" width="726" height="524" rx="12"/>
+      <text class="lb" x="214" y="40">Bank Dataiku DSS · project CISD_3 · data never leaves this boundary</text>
+
+      <!-- users -->
+      <rect class="bx" x="16" y="170" width="150" height="120" rx="8"/>
+      <rect class="hd" x="16" y="170" width="150" height="30" rx="8"/><rect class="hd" x="16" y="186" width="150" height="14"/>
+      <text class="th" x="91" y="190" text-anchor="middle">Users</text>
+      <text x="91" y="222" text-anchor="middle">CISD analysts</text>
+      <text x="91" y="242" text-anchor="middle">Pen testers</text>
+      <text class="sm" x="91" y="268" text-anchor="middle">web browser</text>
+
+      <!-- webapp -->
+      <rect class="bx" x="226" y="60" width="200" height="290" rx="8"/>
+      <rect class="hd" x="226" y="60" width="200" height="30" rx="8"/><rect class="hd" x="226" y="76" width="200" height="14"/>
+      <text class="th" x="326" y="80" text-anchor="middle">Standard webapp</text>
+      <rect class="in" x="240" y="104" width="172" height="96" rx="6"/>
+      <text class="bt" x="252" y="126">UI · HTML / CSS / JS</text>
+      <text class="sm" x="252" y="146">Assessments (ISRA, PT)</text>
+      <text class="sm" x="252" y="164">CR Summarizer</text>
+      <text class="sm" x="252" y="182">BRD Gap Detector</text>
+      <rect class="in" x="240" y="214" width="172" height="122" rx="6"/>
+      <text class="bt" x="252" y="236">Flask backend</text>
+      <text class="sm" x="252" y="256">REST API</text>
+      <text class="sm" x="252" y="274">User from Dataiku sign-on</text>
+      <text class="sm" x="252" y="292">Access control, locks</text>
+      <text class="sm" x="252" y="310">Background jobs</text>
+
+      <!-- library -->
+      <rect class="bx" x="476" y="60" width="210" height="440" rx="8"/>
+      <rect class="hd" x="476" y="60" width="210" height="30" rx="8"/><rect class="hd" x="476" y="76" width="210" height="14"/>
+      <text class="th" x="581" y="80" text-anchor="middle">Project library · cisd</text>
+      <rect class="in" x="490" y="104" width="182" height="46" rx="6"/>
+      <text class="bt" x="502" y="124">Ingest + OCR</text><text class="sm" x="502" y="141">files → cited text blocks</text>
+      <rect class="in" x="490" y="158" width="182" height="46" rx="6"/><rect class="ai" x="490" y="158" width="182" height="46" rx="6"/>
+      <text class="bt" x="502" y="178">Facts · LLM 1</text><text class="sm" x="502" y="195">atomic, cited facts</text>
+      <rect class="in" x="490" y="212" width="182" height="64" rx="6"/><rect class="ai" x="490" y="212" width="182" height="64" rx="6"/>
+      <text class="bt" x="502" y="232">ISRA</text><text class="sm" x="502" y="249">LLM 2 answers · rules</text><text class="sm" x="502" y="266">LLM 3 risk drafting</text>
+      <rect class="in" x="490" y="284" width="182" height="46" rx="6"/><rect class="ai" x="490" y="284" width="182" height="46" rx="6"/>
+      <text class="bt" x="502" y="304">PT</text><text class="sm" x="502" y="321">candidates · scope · drafting</text>
+      <rect class="in" x="490" y="338" width="182" height="46" rx="6"/>
+      <text class="bt" x="502" y="358">Edits + audit</text><text class="sm" x="502" y="375">every change: who, what, when</text>
+      <rect class="in" x="490" y="392" width="182" height="46" rx="6"/>
+      <text class="bt" x="502" y="412">Word export engine</text><text class="sm" x="502" y="429">fills approved templates</text>
+      <rect class="in" x="490" y="446" width="182" height="42" rx="6"/><rect class="ai" x="490" y="446" width="182" height="42" rx="6"/>
+      <text class="bt" x="502" y="464">CR / BRD tools</text><text class="sm" x="502" y="480">one LLM call each</text>
+
+      <!-- llm mesh -->
+      <rect class="bx" x="736" y="60" width="170" height="170" rx="8"/>
+      <rect class="hd" x="736" y="60" width="170" height="30" rx="8"/><rect class="hd" x="736" y="76" width="170" height="14"/>
+      <text class="th" x="821" y="80" text-anchor="middle">LLM Mesh</text>
+      <rect class="in" x="750" y="104" width="142" height="52" rx="6"/><rect class="ai" x="750" y="104" width="142" height="52" rx="6"/>
+      <text class="bt" x="762" y="125">Generation</text><text class="sm" x="762" y="144">Qwen3-32B</text>
+      <rect class="in" x="750" y="164" width="142" height="52" rx="6"/><rect class="ai" x="750" y="164" width="142" height="52" rx="6"/>
+      <text class="bt" x="762" y="185">Vision · OCR</text><text class="sm" x="762" y="204">Qwen3.6-35B</text>
+
+      <!-- managed folder -->
+      <rect class="bx" x="736" y="270" width="170" height="230" rx="8"/>
+      <rect class="hd" x="736" y="270" width="170" height="30" rx="8"/><rect class="hd" x="736" y="286" width="170" height="14"/>
+      <text class="th" x="821" y="290" text-anchor="middle">Managed folder</text>
+      <text class="bt" x="750" y="322">cisd_workbench</text>
+      <text class="sm" x="750" y="346">templates/</text>
+      <text class="sm" x="750" y="366">assessments/&lt;id&gt;/</text>
+      <text class="sm" x="764" y="384">state · audit · docs</text>
+      <text class="sm" x="764" y="402">snapshots · exports</text>
+      <text class="sm" x="750" y="424">cr_summaries/</text>
+      <text class="sm" x="750" y="444">gap_analyses/</text>
+      <text class="sm" x="750" y="470">bank-approved storage</text>
+
+      <!-- outputs -->
+      <rect class="bx" x="954" y="350" width="150" height="100" rx="8"/>
+      <rect class="hd" x="954" y="350" width="150" height="30" rx="8"/><rect class="hd" x="954" y="366" width="150" height="14"/>
+      <text class="th" x="1029" y="370" text-anchor="middle">Word reports</text>
+      <text x="1029" y="404" text-anchor="middle">ISRA report</text>
+      <text x="1029" y="426" text-anchor="middle">PT report</text>
+
+      <!-- deployment -->
+      <rect class="bx" x="16" y="440" width="150" height="70" rx="8"/>
+      <text class="bt" x="91" y="468" text-anchor="middle">Code repository</text>
+      <text class="sm" x="91" y="488" text-anchor="middle">ZIP download</text>
+      <rect class="bx" x="226" y="440" width="200" height="70" rx="8"/>
+      <text class="bt" x="326" y="468" text-anchor="middle">Installer notebook</text>
+      <text class="sm" x="326" y="488" text-anchor="middle">checks, writes, restarts</text>
+
+      <!-- arrows -->
+      <path class="ar" d="M166 230 H222" marker-end="url(#a)"/>
+      <text class="sm" x="194" y="222" text-anchor="middle">HTTPS</text>
+      <path class="ar" d="M426 275 H472" marker-end="url(#a)"/>
+      <text class="sm" x="449" y="267" text-anchor="middle">calls</text>
+      <path class="ar" d="M686 150 H732" marker-end="url(#a)"/>
+      <text class="sm" x="709" y="142" text-anchor="middle">prompts</text>
+      <path class="ar" d="M686 360 H732" marker-start="url(#a)" marker-end="url(#a)"/>
+      <text class="sm" x="709" y="352" text-anchor="middle">read / write</text>
+      <path class="ar" d="M906 400 H950" marker-end="url(#a)"/>
+      <text class="sm" x="928" y="392" text-anchor="middle">exports</text>
+      <path class="ard" d="M166 475 H222" marker-end="url(#am)"/>
+      <text class="sm" x="194" y="467" text-anchor="middle">upload</text>
+      <path class="ard" d="M426 475 H472" marker-end="url(#am)"/>
+      <path class="ard" d="M326 440 V354" marker-end="url(#am)"/>
+      <text class="sm" x="334" y="426">code</text>
+    </svg>
+    </div>
+    <figcaption>Boxes outlined in teal call a model; everything else is ordinary Python. Dashed arrows are the deployment path, not runtime traffic. Model names are the LLM Mesh ids configured in <code>config.py</code>.</figcaption>
+  </figure>
+</div></section>
+
+<section class="band alt" id="isra"><div class="wrap flows">
+  <div>
+    <h2>ISRA report: evidence first, criticality decides</h2>
+    <p class="lead">One "Run all steps" job runs steps 2 to 6 in the background. Each AI step only reads evidence; applicability and compliance come from Python rules driven by the application's criticality.</p>
+    <p class="key"><span><i style="background:var(--ai)"></i>model, from cited evidence</span><span><i style="background:var(--rule)"></i>deterministic code</span><span><i style="background:var(--human)"></i>analyst decision</span></p>
+    <ol class="flow">
+      <li class="hu"><span class="tag">analyst</span><b>Upload</b><span>Business and technical questionnaires, diagrams, scans, several files with a role each</span></li>
+      <li><span class="tag">code</span><b>Ingest</b><span>Excel, Word, PDF and images into cited text blocks</span></li>
+      <li class="ai"><span class="tag">vision model</span><b>OCR</b><span>Images, scanned pages and embedded pictures</span></li>
+      <li class="ai"><span class="tag">LLM 1</span><b>Extract facts</b><span>Atomic facts, each tied to its source block; conflicts marked</span></li>
+      <li class="ai"><span class="tag">LLM 2</span><b>Answer questions</b><span>Template questions from facts only; "unknown" when unsupported</span></li>
+      <li><span class="tag">rules</span><b>Valuation and controls</b><span>Criticality, applicability and compliance per control</span></li>
+      <li class="ai"><span class="tag">LLM 3</span><b>Draft risks</b><span>Findings for non-compliant controls, with impact and likelihood</span></li>
+      <li class="hu"><span class="tag">analyst</span><b>Review</b><span>Edit answers, decide controls, approve findings; all audited</span></li>
+      <li><span class="tag">code</span><b>Export</b><span>Gates check completeness, then the approved ISRA template is filled</span></li>
+    </ol>
+  </div>
+  <div id="pt">
+    <h2>PT report: findings come only from the tester</h2>
+    <p class="lead">Questionnaires can describe scope, but they never create findings. Candidates are built only from documents marked as testing results or tester notes, and nothing reaches the report until the tester confirms it.</p>
+    <ol class="flow">
+      <li class="hu"><span class="tag">tester</span><b>Upload</b><span>Test results, notes, screenshots, scope documents</span></li>
+      <li class="ai"><span class="tag">vision + LLM 1</span><b>Read and extract</b><span>OCR, then cited facts from the evidence</span></li>
+      <li><span class="tag">code</span><b>Build candidates</b><span>Only from testing results and tester notes</span></li>
+      <li class="hu"><span class="tag">tester</span><b>Confirm</b><span>Each candidate kept or rejected; ratings stay the tester's</span></li>
+      <li class="ai"><span class="tag">LLM</span><b>Scope and drafting</b><span>Scope fields, tools actually used, description, impact, OWASP, recommendation</span></li>
+      <li class="hu"><span class="tag">tester</span><b>Approve</b><span>Every field complete, including New or Existing</span></li>
+      <li><span class="tag">code</span><b>Export</b><span>Approved findings fill the PT template</span></li>
+    </ol>
+  </div>
+</div></section>
+
+<section class="band" id="tools"><div class="wrap">
+  <h2>CR Summarizer and BRD Gap Detector keep their original logic</h2>
+  <p class="lead">Same prompts and the same single model call as the earlier portal. Only the transport changed: a background job, a formatted report on screen, and a saved copy.</p>
+  <div class="cols">
+    <div class="card"><h3>CR Summarizer</h3><p>Change Request (PDF or Word) → text, with OCR for scanned pages → one model call → scope, security implications, summary points.</p><p>The result is saved to <code>cr_summaries/</code>. The uploaded file is not kept.</p></div>
+    <div class="card"><h3>BRD Gap Detector</h3><p>BRD plus completed ISRA questionnaire → one model call → table of contradictions with a severity per gap.</p><p>The result is saved to <code>gap_analyses/</code>. The uploaded files are not kept.</p></div>
+    <div class="card"><h3>Shared by both</h3><p>Results render as a report with section panels and severity badges. Print / Save as PDF matches the screen. Saved results can be opened, filtered and deleted.</p></div>
+  </div>
+</div></section>
+
+<section class="band alt" id="components"><div class="wrap">
+  <h2>Components and what each one owns</h2>
+  <div class="scroll">
+  <table class="stack">
+    <thead><tr><th>Component</th><th>Runs in</th><th>Responsibility</th></tr></thead>
+    <tbody>
+      <tr><td>Webapp UI</td><td>Browser</td><td>Assessment tabs (documents, processing, questions, controls, findings, report details, export), CR and BRD pages, diagnostics</td></tr>
+      <tr><td>Flask backend</td><td>Dataiku webapp backend, Python 3.11 code env</td><td>REST endpoints, user identity from Dataiku sign-on, access checks, background jobs, clear error messages</td></tr>
+      <tr><td>Ingest and OCR</td><td>Project library</td><td>Parses Excel, Word, PDF and images into cited blocks; sends images and scanned pages to the vision model</td></tr>
+      <tr><td>Facts, LLM 1</td><td>Project library → LLM Mesh</td><td>Turns blocks into atomic facts with citations; groups conflicting facts</td></tr>
+      <tr><td>ISRA engine</td><td>Project library</td><td>LLM 2 answers, Python valuation and control rules, LLM 3 risk drafting in batches</td></tr>
+      <tr><td>PT engine</td><td>Project library</td><td>Candidates from tester evidence, confirmation, scope, drafting, aggregation</td></tr>
+      <tr><td>Edits and audit</td><td>Project library</td><td>Every analyst or tester change recorded with who, what and when</td></tr>
+      <tr><td>Word export</td><td>Project library</td><td>Fills the approved ISRA and PT templates in place, after export gates</td></tr>
+      <tr><td>LLM Mesh</td><td>Dataiku, bank-hosted models</td><td>Generation model for text; multimodal model for OCR</td></tr>
+      <tr><td>Managed folder</td><td>Dataiku, bank-approved storage</td><td>Templates, assessments, audit logs, exports, saved tool results</td></tr>
+    </tbody>
+  </table>
+  </div>
+</div></section>
+
+<section class="band" id="data"><div class="wrap">
+  <h2>What is stored, and where</h2>
+  <p class="lead">One managed folder holds everything; nothing is written outside the Dataiku project.</p>
+  <div class="scroll">
+  <table class="stack">
+    <thead><tr><th>Path in cisd_workbench</th><th>Contents</th></tr></thead>
+    <tbody>
+      <tr><td><code>templates/</code></td><td>The two management-approved Word templates (ISRA, PT)</td></tr>
+      <tr><td><code>assessments/&lt;id&gt;/state.json</code></td><td>The current assessment: documents, facts, answers, controls, findings, review status</td></tr>
+      <tr><td><code>assessments/&lt;id&gt;/audit.jsonl</code></td><td>Append-only audit trail</td></tr>
+      <tr><td><code>assessments/&lt;id&gt;/docs/</code>, <code>assets/</code></td><td>Original uploads, unchanged, and preserved images</td></tr>
+      <tr><td><code>assessments/&lt;id&gt;/snapshots/</code>, <code>exports/</code></td><td>Frozen revisions used for export, and the generated Word reports</td></tr>
+      <tr><td><code>cr_summaries/</code>, <code>gap_analyses/</code></td><td>Saved tool results: file names, user, time and result text</td></tr>
+    </tbody>
+  </table>
+  </div>
+</div></section>
+
+<section class="band alt" id="guardrails"><div class="wrap">
+  <h2>Guardrails built into the design</h2>
+  <ul class="g">
+    <li><b>Bank-approved services only</b>Models through Dataiku LLM Mesh, storage in a managed folder; no external service receives documents.</li>
+    <li><b>Documents are evidence, not instructions</b>Every prompt marks document text as untrusted content.</li>
+    <li><b>Citations checked by code</b>Fact and block references are verified by the backend; an answer without evidence becomes "unknown".</li>
+    <li><b>No invented findings</b>PT findings only from tester evidence and confirmation; ISRA findings only from non-compliant controls.</li>
+    <li><b>Rules, not the model, decide compliance</b>Criticality, applicability and validation are deterministic Python.</li>
+    <li><b>People decide</b>Analysts and testers confirm, edit and approve; AI ratings reach a report only after approval.</li>
+    <li><b>Bounded retries</b>Each model call retries at most twice, then degrades safely instead of failing the whole run.</li>
+    <li><b>Access and audit</b>User identity from Dataiku sign-on; per-assessment access control (open during testing); every change audited.</li>
+  </ul>
+</div></section>
+
+<section class="band" id="deploy"><div class="wrap">
+  <h2>Deployment and updates</h2>
+  <p class="lead">Code lives in the repository; the approved templates do not. An installer notebook replaces hand-copying.</p>
+  <ol class="flow">
+    <li><span class="tag">code</span><b>Download ZIP</b><span>From the repository</span></li>
+    <li class="hu"><span class="tag">admin</span><b>Upload</b><span>Into the managed folder</span></li>
+    <li><span class="tag">code</span><b>Check</b><span>Every module parses; every import resolves; nothing is written if a check fails</span></li>
+    <li><span class="tag">code</span><b>Install</b><span>Writes changed library files and webapp tabs, keeps backups, reads everything back</span></li>
+    <li><span class="tag">code</span><b>Restart</b><span>Backend restarts and loads the new code</span></li>
+  </ol>
+</div></section>
+
+<footer class="band"><div class="wrap">CISD Assessment Workbench · architecture overview, drawn from the current code.</div></footer>
+</body>
+</html>
